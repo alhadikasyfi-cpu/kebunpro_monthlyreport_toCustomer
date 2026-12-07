@@ -109,11 +109,12 @@ const plan = run('planDeck(loadSheetData(sheet))');
 ctx.plan = plan; ctx.data = data;
 ok(plan.mains.length === 5 && plan.appendix.length === 24 && plan.appendix[0].id === 'scorecard', `rencana: ${plan.mains.length} slide ringkasan, ${plan.appendix.length} lampiran`);
 ok(data.targets.tbs === 1200, 'target owner terbaca dari sheet (Target TBS = 1.200)');
-// Deck utama (maks. 10): Kinerja (3) → 5 slide analisis (4–8) → Temuan (9) → Actionable (10); Terima Kasih 11, pembatas, daftar, lampiran
+// Deck utama: Kinerja (3) → slide analisis (4–8; Kelengkapan Pencatatan dilewati karena data bulanannya tidak ada) → Temuan dan Tindakan (9, SATU slide)
 ok(plan.introPage === 3 && plan.mains.map(m => m.id).join() === 'm_uang,m_hasil,m_blok,m_rawat,m_catat' && plan.mains.map(m => m.page).join() === '4,5,6,7,8' &&
-   plan.anomTopic.page === 9 && plan.conclTopic.page === 10 && plan.closingPage === 11 && plan.tocPage === 13 && plan.appendix[0].page === 14 &&
-   plan.appendix[0].mainOf === plan.introGroup && plan.appendix.every((t, i) => t.page === 14 + i),
-  `halaman: analisis ${plan.mains.map(m => m.page)}, temuan ${plan.anomTopic.page}, actionable ${plan.conclTopic.page}, penutup ${plan.closingPage}, A1 hlm ${plan.appendix[0].page}`);
+   plan.actTopic === plan.anomTopic && plan.actTopic.page === 9 && plan.conclTopic.page === 9 && plan.actTopic.title === 'Temuan dan Tindakan' &&
+   plan.closingPage === 10 && plan.tocPage === 12 && plan.appendix[0].page === 13 &&
+   plan.appendix[0].mainOf === plan.introGroup && plan.appendix.every((t, i) => t.page === 13 + i),
+  `halaman: analisis ${plan.mains.map(m => m.page)}, temuan & tindakan ${plan.actTopic.page}, penutup ${plan.closingPage}, A1 hlm ${plan.appendix[0].page}`);
 const packet = run('buildClaudePacket(data, plan)');
 ctx.packet = packet;
 ok(/^[0-9a-f]{8}$/.test(packet.id), 'ID paket 8 hex: ' + packet.id);
@@ -181,25 +182,33 @@ run('kd.targets = { tbs: 250 }');
 run('RUN_WARNINGS = []');
 const nreq = run(`(function(){ const b = new SlideBatch('pg','agenda'); drawAgenda(b, [{title:'Kinerja dan Laba Bulan Ini',desc:'Hasil, pendapatan, dan laba',minutes:15,pageId:'p4'},{title:'Kebocoran Janjang',desc:'Janjang tanpa berat',minutes:20},{title:'Penyebab Hasil Rendah',desc:'BJR rendah',minutes:15},{title:'Keputusan',desc:'Tindakan, PIC, tenggat',minutes:20}], ['Kesepakatan wajib timbang seluruh penjualan mulai Oktober 2026','Daftar tindak lanjut dengan PIC dan tenggat','Persetujuan konsultasi agronomis']); return JSON.stringify(b.req); })()`);
 ok(/HASIL YANG DITUJU/.test(nreq) && /Durasi total 70 menit/.test(nreq) && /"pageObjectId":"p4"/.test(nreq) && run('RUN_WARNINGS').length === 0, 'slide agenda tergambar (hasil yang dituju, total 70 menit, judul dapat diklik)');
-const creq = run(`(function(){ const b = new SlideBatch('pg','k'); drawConclusionCards(b, [{title:'Wajibkan timbang',detail:'d',priority:'tinggi',timeline:'1–3 bulan',basis_pages:[],product:{name:'Dokter Sawit',short:'konsultasi agronomis'}},{title:'Rotasi',detail:'d',priority:'sedang',basis_pages:[],product:null}], null); return JSON.stringify(b.req); })()`);
-ok(/Solusi SawitPRO: Dokter Sawit \(konsultasi agronomis\)/.test(creq), 'kartu rekomendasi menampilkan Solusi SawitPRO satu baris');
+const creq = run(`(function(){ const b = new SlideBatch('pg','k'); drawFindingActions(b, [{finding:'BJR rendah',evidence:'BJR 15 kg vs standar 22 kg',title:'Wajibkan timbang',detail:'d',priority:'tinggi',timeline:'1–3 bulan',pages:[],product:{name:'Dokter Sawit',short:'konsultasi agronomis'}},{finding:'',evidence:'e',title:'Rotasi',detail:'d',priority:'sedang',pages:[],product:null}], null); return JSON.stringify(b.req); })()`);
+ok(/Solusi SawitPRO: Dokter Sawit/.test(creq) && /"TEMUAN"/.test(creq) && /"TINDAKAN"/.test(creq) && /BJR 15 kg vs standar 22 kg/.test(creq) && /"→"/.test(creq),
+  'slide Temuan dan Tindakan: kolom TEMUAN → TINDAKAN, bukti dan Solusi SawitPRO tampil');
 // Tata letak seperti screenshot: 4 kartu, judul 2 baris, detail 3 baris, 2 kartu dengan produk -> tidak boleh tumpang tindih
 run('RUN_WARNINGS = []');
 const lay = run(`(function(){ const b = new SlideBatch('pg','k2'); const D = 'Rekonsiliasi harian janjang TPH, muat, dan tiket timbang, mulai Blok 17 dan 12; target selisih ≤5%. PIC: mandor muat · tenggat 31 Okt 2026';
   const P = {name:'Dokter Sawit',short:'konsultasi agronomis'};
-  drawConclusionCards(b, [{title:'Telusuri kebocoran janjang per tahap',detail:D,priority:'tinggi',timeline:'segera (bulan ini)',basis_pages:[14],product:null},
-    {title:'Seimbangkan kapasitas muat dengan panen',detail:D,priority:'tinggi',timeline:'1–3 bulan',basis_pages:[17],product:null},
-    {title:'Wajibkan timbang setiap janjang terjual',detail:D,priority:'tinggi',timeline:'segera (bulan ini)',basis_pages:[15],product:P},
-    {title:'Tegakkan kriteria matang panen',detail:D,priority:'sedang',timeline:'1–3 bulan',basis_pages:[13],product:P}], pg => ({pageId:'x', label:'→ Lampiran A5'}));
-  return b.texts; })()`);
-const prods = lay.filter(t => /^Solusi SawitPRO/.test(t.txt)), metas = lay.filter(t => /^Prioritas/.test(t.txt));
-const overlapFree = prods.every(p => { const m = metas.find(m => Math.abs(m.x - p.x) < 20 && m.y > p.y); return m && p.y + p.h <= m.y; });
-const bottom = Math.max.apply(null, metas.map(m => m.y + m.h));
-ok(prods.length === 2 && overlapFree && bottom <= run('DECK_CONFIG.LAYOUT.BOTTOM') && !/Kartu rekomendasi/.test(run('RUN_WARNINGS').join(' ')), `kartu rekomendasi tanpa tumpang tindih (baris produk di atas baris prioritas; bawah ${bottom.toFixed(1)} ≤ ${run('DECK_CONFIG.LAYOUT.BOTTOM')})`);
+  const F = 'Janjang dipanen tidak seluruhnya tercatat terjual', E = 'Okt 26: 10.092 jjg (22%) panen bulan sebelumnya belum tercatat terjual ≈ Rp625,95 juta';
+  drawFindingActions(b, [{finding:F,evidence:E,title:'Telusuri kebocoran janjang per tahap',detail:D,priority:'tinggi',timeline:'segera (bulan ini)',pages:[14],product:null},
+    {finding:F,evidence:E,title:'Seimbangkan kapasitas muat dengan panen',detail:D,priority:'tinggi',timeline:'1–3 bulan',pages:[17],product:null},
+    {finding:F,evidence:E,title:'Wajibkan timbang setiap janjang terjual',detail:D,priority:'tinggi',timeline:'segera (bulan ini)',pages:[15],product:P},
+    {finding:F,evidence:E,title:'Tegakkan kriteria matang panen',detail:D,priority:'sedang',timeline:'1–3 bulan',pages:[13],product:P}], pg => ({pageId:'x', label:'→ Lampiran A5'}));
+  return { texts: b.texts, cards: b.req.filter(r => r.createShape && r.createShape.shapeType === 'ROUND_RECTANGLE' && r.createShape.elementProperties.size.width.magnitude > 600).map(r => r.createShape.elementProperties) }; })()`);
+const bottom = Math.max.apply(null, lay.cards.map(e => e.transform.translateY + e.size.height.magnitude));
+const textInside = lay.texts.every(t => lay.cards.some(e => t.y >= e.transform.translateY - 16 && t.y + t.h <= e.transform.translateY + e.size.height.magnitude + 1) || t.y < 90);
+ok(lay.cards.length === 4 && bottom <= run('DECK_CONFIG.LAYOUT.BOTTOM') + 1 && textInside && !/terlalu penuh/.test(run('RUN_WARNINGS').join(' ')),
+  `Temuan dan Tindakan: 4 baris panjang muat di atas footer (bawah ${bottom.toFixed(1)} ≤ ${run('DECK_CONFIG.LAYOUT.BOTTOM')}), teks di dalam kartunya`);
+// Pasangan temuan → tindakan: temuan Claude (finding/evidence) dipakai; tanpa bukti dipinjam dari anomali berslide sama; sisa baris = anomali tanpa tindakan
+const fa = run(`buildFindingActionRows([{title:'A1',detail:'',finding:'Temuan A',evidence:'bukti A',basis_pages:[14]},{title:'A2',detail:'',basis_pages:[17]}],
+  [{finding:'Anomali X',evidence:'bukti X',follow_up:'Cek X. Solusi SawitPRO: Dokter Sawit.',pages:[17]},{finding:'Anomali Y',evidence:'bukti Y',follow_up:'Cek Y',pages:[20]}])`);
+ok(fa.length === 3 && fa[0].finding === 'Temuan A' && fa[1].finding === 'Anomali X' && fa[1].evidence === 'bukti X' && fa[2].finding === 'Anomali Y' && fa[2].title === 'Cek Y' &&
+   run(`findingActionHeadline([{title:'Isi alasan janjang pulangan'}], 'x')`) === 'Prioritas: isi alasan janjang pulangan',
+  'baris temuan → tindakan dipasangkan (bukti tindakan, anomali satu slide, anomali sisa) dan judul memakai prioritas pertama');
 const kreq = run(`(function(){ const b = new SlideBatch('pg','kpi'); drawKpiCards(b, computeOwnerKpis(kd), 160); return JSON.stringify(b.req); })()`);
 ok(/vs rata-rata 2 bulan/.test(kreq), 'kartu KPI menampilkan pembanding');
 const agf = run('fallbackAgenda(plan)');
-ok(agf.items.map(i => i.title).join('|') === 'Kinerja Bulan Ini|Uang dan Hasil Kebun|Blok, Perawatan, dan Pupuk|Alur Janjang dan Produktivitas Tim|Temuan dan Actionable Item|Lampiran' &&
+ok(agf.items.map(i => i.title).join('|') === 'Kinerja Bulan Ini|Uang dan Hasil Kebun|Blok, Perawatan, dan Pupuk|Alur Janjang dan Produktivitas Tim|Temuan dan Tindakan|Lampiran' &&
    agf.items[0].pages[0] === 3 && agf.items[1].pages[0] === 4 && agf.items[5].pages[0] === plan.dividerPage && agf.items.length <= 6 && agf.outcomes.length === 3, `agenda tetap: ${agf.items.map(i => `${i.title} (hlm ${i.pages[0]})`).join(', ')}`);
 run('RUN_WARNINGS = []');
 
@@ -267,7 +276,7 @@ ok(/▲ 20%/.test(cmp.req) && /Sep 26 \(bulan laporan\)/.test(cmp.req) && cmp.te
 // 10. Uji integrasi: file 1–9 ASLI (tanpa tiruan) dengan sheet tiruan berformat terbaru (blok + jenis tanah)
 const ctx2 = Object.assign({}, ctx); delete ctx2.sheet; vm.createContext(ctx2);
 for (const f of ['1_ConfigAndStyle.gs', '3_TextAndDataMapper.gs', '4_ClaudeBridge.gs', '5_MainController.gs', '6_ShapeCharts.gs',
-                 '7_RecommendationCatalog.gs', '8_StandarMarihat.gs', '9_TanahPupuk.gs', '10_ProduksiBlok.gs', '11_BiayaPerawatan.gs']) vm.runInContext(fs.readFileSync(OUT + f, 'utf8'), ctx2, { filename: f });
+                 '7_RecommendationCatalog.gs', '8_StandarMarihat.gs', '9_TanahPupuk.gs', '10_ProduksiBlok.gs', '11_BiayaPerawatan.gs', '12_KelengkapanData.gs']) vm.runInContext(fs.readFileSync(OUT + f, 'utf8'), ctx2, { filename: f });
 vm.runInContext('function setupTemplate() {}', ctx2);   // file 2 (SlidesApp/Drive) tidak dijalankan di Node
 const W = 20, blank = () => Array(W).fill('');
 const G = []; for (let i = 0; i < 60; i++) G.push(blank());
@@ -468,9 +477,12 @@ ok(/baru tercatat pada September 2026/.test(run2(`signalSentence('Produksi TBS',
 const longRows = [1, 2, 3, 4].map(i => ({ finding: 'Profil luas 24 blok belum tercatat di aplikasi KebunPRO', evidence: '24 blok tercatat 0,0 ha di KebunPRO sejak Juni hingga September 2026',
   argument: 'Metrik yield ton/ha dan dosis pupuk presisi tidak dapat dihitung untuk blok mana pun', follow_up: 'Pengukuran luas dan analisis tanah · PIC: Tim SawitPRO · tenggat 30 Nov · Solusi SawitPRO: Uji Tanah Dokter Sawit', pages: [] }));
 ctx2.longRows = longRows;
-const anomFs = run2(`(function(){ RUN_WARNINGS = []; const b = new SlideBatch('pg','an'); drawAnomalyTable(b, longRows, null);
-  const f = b.req.filter(r => r.updateTextStyle && r.updateTextStyle.style && r.updateTextStyle.style.fontSize).map(r => r.updateTextStyle.style.fontSize.magnitude); return { min: Math.min.apply(null, f), warn: RUN_WARNINGS.join(' ') }; })()`);
-ok(anomFs.min < 10.1 && !/melebihi tinggi slide/.test(anomFs.warn), `tabel temuan panjang: huruf diperkecil ke ${anomFs.min} pt agar tidak terpotong footer`);
+const anomFs = run2(`(function(){ RUN_WARNINGS = []; const b = new SlideBatch('pg','an');
+  drawFindingActions(b, buildFindingActionRows([{title:'Ukur luas blok dan uji tanah', detail: longRows[0].argument + '. ' + longRows[0].follow_up, finding: longRows[0].finding, evidence: longRows[0].evidence, basis_pages: [], priority: 'tinggi'}], longRows.slice(1)), null);
+  const f = b.req.filter(r => r.updateTextStyle && r.updateTextStyle.style && r.updateTextStyle.style.fontSize).map(r => r.updateTextStyle.style.fontSize.magnitude);
+  const bot = Math.max.apply(null, b.req.filter(r => r.createShape && r.createShape.shapeType === 'ROUND_RECTANGLE').map(r => r.createShape.elementProperties.transform.translateY + r.createShape.elementProperties.size.height.magnitude));
+  return { min: Math.min.apply(null, f), bot, warn: RUN_WARNINGS.join(' ') }; })()`);
+ok(anomFs.min < 10.1 && anomFs.bot <= run2('DECK_CONFIG.LAYOUT.BOTTOM') + 1 && !/terlalu penuh/.test(anomFs.warn), `temuan panjang: huruf diperkecil ke ${anomFs.min} pt agar tidak terpotong footer (bawah ${anomFs.bot.toFixed(1)})`);
 
 // 10g. Bulan berjalan: ikut dianalisis bila sudah lewat tanggal 25
 const partialAt = day => run2(`(function(){ DECK_CONFIG.TODAY = '2026-10-${day}'; const r = isPartialMonth({ y: 2026, m: 9 }); DECK_CONFIG.TODAY = null; return r; })()`);
@@ -603,10 +615,11 @@ ok(/PRODUKSI PER BLOK/.test(pk2.text) && /Blok prioritas uji daun dan uji tanah/
    /mulai dari blok A1/.test(run2('detectRecommendations(D2, P2.topics, detectAnomalies(P2.topics, D2))').find(r => r.code === 'R23').evidence),
   'paket, grafik kesimpulan Penyebab, judul otomatis, dan R23 memakai produksi per blok');
 
-// 11. Deck utama 10 slide: Kinerja (3), Uang, Hasil vs Potensi, Blok Prioritas, Perawatan & Pupuk, Pencatatan & Tim, Temuan, Actionable
-ok(P2.mains.map(m => m.id).join() === 'm_uang,m_hasil,m_blok,m_rawat,m_catat' && P2.mains.every(m => m.visual || m.chartTopic) && P2.conclTopic.page === 10 && P2.closingPage === 11 &&
+// 11. Deck utama 10 slide: Kinerja (3), Uang, Hasil vs Potensi, Blok Prioritas, Perawatan & Pupuk, Alur Janjang & Tim, Kelengkapan Pencatatan (9), Temuan dan Tindakan (10)
+ok(P2.mains.map(m => m.id).join() === 'm_uang,m_hasil,m_blok,m_rawat,m_catat,m_data' && P2.mains.every(m => m.visual || m.chartTopic) && P2.mains[5].page === 9 &&
+   P2.actTopic.page === 10 && P2.conclTopic.page === 10 && P2.closingPage === 11 &&
    P2.appendix[0].id === 'scorecard' && P2.appendix[0].page === 14 && P2.mains.find(m => m.id === 'm_uang').members.every(t => t.mainOf.id === 'm_uang'),
-  `deck utama: ${P2.mains.map(m => `${m.page} ${m.title}`).join(', ')}, temuan ${P2.anomTopic.page}, actionable ${P2.conclTopic.page}; lampiran mulai hlm ${P2.appendix[0].page}`);
+  `deck utama: ${P2.mains.map(m => `${m.page} ${m.title}`).join(', ')}, temuan & tindakan ${P2.actTopic.page}; lampiran mulai hlm ${P2.appendix[0].page}`);
 const PL = run2('computePillars(D2)');
 ok(PL.map(p => p.title).join('|') === 'Panen|Penjualan & Pendapatan|Perawatan|Produktivitas' && PL[0].main.name === 'TBS terjual' && PL[0].main.note === '▼ 11% vs Agu 26' && PL[0].sub.name === 'BJR' && PL[0].sub.unit === 'kg/jjg' &&
    PL[1].main.name === 'Pendapatan' && /^Rp279,4$/.test(PL[1].main.value) && PL[1].main.unit === 'juta' && PL[1].sub.name === 'Harga jual' &&
@@ -739,5 +752,31 @@ const rtP = run2(`(function(){ const P = m => ({ y: 2026, m });
 ok(rtP.rate === 3 && rtP.top === 'Busuk / terlalu matang' && rtP.pct === 50 && rtP.none === null && rtP.missJ === 80 && rtP.missF &&
    rtP.r27 && rtP.r28 && !rtP.r28a && /PERLU DICEK: janjang pulangan November 2026 3,0%/.test(rtP.txt),
   'janjang pulangan: % dari dimuat, alasan terbanyak, R27 (di atas 2%) & R28 (tanpa alasan); kolom yang tidak pernah diisi tidak dianalisis');
+
+// 13. Kelengkapan Pencatatan Kebun (slide 9): pencocokan nama Weekly report, minggu berjalan, sel sebagian/belum diinput, dampak
+const wkNames = ['Business Farm Estate Becquini Dumai', 'Business Farm Estate Becquini Mahato', 'Business Farm Estate KPS Pangowan', 'Business Farm Estate Kebun Wijaya'];
+ctx2.wkNames = wkNames;
+ok(run2(`matchWeeklyName(['Becquini Dumai', 'Becquini'], wkNames)`) === wkNames[0] && run2(`matchWeeklyName(['Becquini'], wkNames)`) === null &&
+   run2(`matchWeeklyName(['Business Farm Estate KPS Pagowa', 'KPS Pagowan'], wkNames)`) === wkNames[2] && run2(`matchWeeklyName(['Wieyanto', 'Wieyanto'], wkNames)`) === null,
+  'nama kebun Weekly report: Dumai cocok, "Becquini" saja ambigu, Pagowa≈Pangowan, Wieyanto tidak dipaksa ke Wijaya');
+const wkGrid = [['week_start', 'kebun_id', 'nama_kebun', 'lokasi', 'luas_total_ha', 'akhir_langganan', 'hari_aktif_input', 'tgl_input_terakhir', 'user_terdaftar', 'user_aktif', 'catatan_panen', 'catatan_muat', 'catatan_jual', 'catatan_rawat']];
+[['2026-10-26', 7, '2026-11-01', 3], ['2026-11-02', 5, '2026-11-08', 0], ['2026-11-09', 0, '2026-11-15', 0], ['2026-11-16', 2, '2026-11-18', 0], ['2026-12-07', 7, '2026-12-08', 0]].forEach(([d, days, last, jual]) => {
+  wkGrid.push([new Date(d + 'T00:00:00'), 'id1', 'Business Farm Estate Kebun Contoh', '', 100, '', days, new Date(last + 'T00:00:00'), 10, 2, 50, 10, jual, 5]);
+  wkGrid.push([new Date(d + 'T00:00:00'), 'id2', 'Business Farm Estate Lain', '', 50, '', 7, new Date(last + 'T00:00:00'), 4, 1, 5, 1, 1, 1]); });
+ctx2.wkSS = { getSheetByName: n => (n === 'Weekly report' ? { getDataRange: () => ({ getValues: () => wkGrid }) } : null) };
+const WK = run2(`readWeeklyInput(wkSS, ['Kebun Contoh'], { y: 2026, m: 10 })`);
+ok(WK && WK.weeks.length === 4 && WK.weeks[3].partial && !WK.weeks[2].partial && WK.weeks[0].label === '26/10' && WK.weeks[1].jual === 0,
+  'Weekly report: minggu s.d. akhir bulan laporan saja, minggu yang belum penuh ditandai berjalan');
+const KD = run2(`(function(){ const P = m => ({ y: 2026, m }), ser = vals => vals.map((v, i) => ({ p: P(5 + i), label: '', value: v }));
+  const d = { reportP: P(10), flowPanen: ser([100, 110, 120, 115, 118, 112]), flowMuat: ser([100, 110, 120, 115, 118, 0]), tonase: ser([20, 22, 24, 23, 24, 1]),
+    luasPanen: ser([0, 0, 0, 0, 0, 0]), revenueIdr: ser([5, 5, 5, 5, 5, 0]), costHarvest: ser([1, 1, 1, 1, 1, 1]), costLoad: ser([0, 0, 0, 0, 0, 0]),
+    flowReturn: ser([0, 0, 0, 0, 0, 0]), flowReturnReason: [], marihat: null, weekly: { name: 'x', weeks: WKW } };
+  const s = buildDataCompleteness(d); return { names: s.rows.map(r => r.name), jual: s.rows[2].cells.join(), muat: s.rows[1].k, okCur: s.okCur, n: s.nCur,
+    impacts: s.impacts, heads: completenessHeadlines(s), avg: s.avgDays, stop: s.stoppedSince && s.stoppedSince.label, facts: s.facts }; })()`.replace('WKW', JSON.stringify(WK.weeks)).replace(/"start":"[^"]*",/g, ''));
+ok(KD.names.join() === 'Janjang panen,Janjang muat,Penjualan (tonase),Luas panen,Pendapatan,Biaya panen' && KD.jual === 'ok,ok,ok,ok,ok,part' && KD.muat === 5 && KD.okCur === 2 && KD.n === 6,
+  'matriks: kolom inti selalu tampil, opsional (biaya muat, pulangan) hanya bila pernah diisi; penjualan Nov 1 ton = "sebagian"');
+ok(/Tidak ada input aplikasi sejak minggu 9\/11/.test(KD.impacts[0]) && /Luas panen belum pernah diinput/.test(KD.impacts[1]) && KD.stop === '9/11' && KD.avg === 4 &&
+   KD.heads[0] === 'Tidak ada input aplikasi sejak 9/11' && KD.heads.every(h => h.length <= 45) && /Penjualan \(tonase\): 5\/6 bulan tercatat lengkap, 1 bulan baru sebagian; Nov BARU SEBAGIAN/.test(KD.facts),
+  `dampak & judul kelengkapan: ${KD.heads[0]} | ${KD.impacts.join(' | ')}`);
 
 console.log(process.exitCode ? '\nADA YANG GAGAL' : '\nSEMUA UJI LOLOS');

@@ -226,7 +226,7 @@ RENCANA BLOK JAWABAN (tiap blok = SATU objek JSON satu baris, ditempel pengguna 
 ${blockPlan}
 
 STRUKTUR DECK (agenda tetap, disusun script)
-DECK UTAMA (maks. 10 slide): slide 1 cover; slide 2 Agenda & Tujuan Pertemuan (agenda.outcomes + agenda_notes); slide ${plan.introPage || 3} Kinerja Bulan Ini (executive_summary + intro_notes, di atas EMPAT PILAR KPI); slide ${mains.map(m => `${m.page} ${m.title}`).join('; slide ')} (summaries); slide ${plan.anomTopic ? plan.anomTopic.page : '-'} Temuan (anomalies); slide ${plan.conclTopic ? plan.conclTopic.page : '-'} Actionable Item (conclusion).
+DECK UTAMA (maks. 10 slide): slide 1 cover; slide 2 Agenda & Tujuan Pertemuan (agenda.outcomes + agenda_notes); slide ${plan.introPage || 3} Kinerja Bulan Ini (executive_summary + intro_notes, di atas EMPAT PILAR KPI); slide ${mains.map(m => `${m.page} ${m.title}`).join('; slide ')} (summaries); slide ${plan.actTopic ? plan.actTopic.page : '-'} Temuan dan Tindakan (SATU slide: setiap baris = conclusion.actions[i].finding + evidence → tindakan; anomalies yang belum punya tindakan mengisi sisa baris, maks. 4 baris; argument anomali dan detail panjang masuk catatan presenter).
 SETELAHNYA: slide ${plan.closingPage || '-'} Terima Kasih, slide ${plan.dividerPage || '-'} pembatas Lampiran, slide ${plan.tocPage || '-'} Daftar Lampiran, lalu lampiran per slide utama (lihat "ALUR LAMPIRAN"; tabel panjang berlanjut ke slide lanjutan tanpa teks).
 SLIDE UTAMA ANALISIS (summaries, satu per id):
 ${summaryMains.map(m => `Slide ${m.page} [id=${m.id}] ${m.title} — pertanyaan owner: ${(m.group && m.group.question) || '-'}; lampiran: ${m.members.map(x => `slide ${x.page} ${x.title}`).join('; ') || '-'}; ` +
@@ -469,7 +469,7 @@ function normalizeAiAnswer(out, plan) {
     const pf = productsFrom(a.product);
     pf.unknown.forEach(n => RUN_WARNINGS.push(`Produk "${n}" tidak ada di DECK_CONFIG.SAWITPRO_PRODUCTS; tidak ditampilkan.`));
     const product = pf.list.length ? pf.list : null;
-    return { code: a.code, title, evidence: trimToSentence(a.evidence, 140), detail: trimToSentence(a.detail, AI_LIMITS.ACTION_DETAIL),
+    return { code: a.code, title, finding: trimToSentence(a.finding, 45).replace(/\.$/, ''), evidence: trimToSentence(a.evidence, 100), detail: trimToSentence(a.detail, AI_LIMITS.ACTION_DETAIL),
              impact: a.impact || '', timeline: a.timeline || '', priority: a.priority || 'sedang', basis_pages: Array.isArray(a.basis_pages) ? a.basis_pages : [],
              product };
   }).filter(Boolean).filter((a, i, arr) => arr.findIndex(x => x.code === a.code && a.code !== 'LAINNYA') === i).slice(0, 4);
@@ -613,7 +613,7 @@ function fallbackActions(data, pageOf) {
   if (missing.length || inconsistent.length) out.push({ title: 'Lengkapi dan selaraskan data kebun',
     detail: [missing.length ? `Data belum tersedia: ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? ', dan lainnya' : ''}.` : '',
              inconsistent.length ? `Ada ${inconsistent.length} ketidaksesuaian antar-tabel yang perlu dicek.` : ''].join(' ').trim() + ' Perbaiki sebelum laporan berikutnya.',
-    priority: 'sedang', basis_pages: [pageOf('anomali')] });
+    priority: 'sedang', basis_pages: [] });
   return out.slice(0, 4).map(a => ({ ...a, basis_pages: a.basis_pages.filter(Boolean) }));
 }
 

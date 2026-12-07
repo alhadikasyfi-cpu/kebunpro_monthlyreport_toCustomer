@@ -7,9 +7,9 @@
  *  4. Gambar grafik/tabel/kartu dengan Google Slides API (batch per slide).
  *  5. Isi insight, speaker notes, KPI, daftar isi, nomor halaman.
  *
- * DECK UTAMA (7 slide, cara owner membaca laporan bulanan):
- *  Cover → Agenda & Tujuan Pertemuan → Kinerja Bulan Ini (empat pilar KPI: panen, penjualan & pendapatan, perawatan,
- *  produktivitas) → Temuan → Actionable Item → Struktur Biaya → Terima Kasih.
+ * DECK UTAMA (10 slide, cara owner membaca laporan bulanan):
+ *  Cover → Agenda & Tujuan Pertemuan → Kinerja Bulan Ini (empat pilar KPI) → 6 slide analisis (uang, hasil vs potensi,
+ *  blok, perawatan, alur janjang & tim, kelengkapan pencatatan) → Temuan dan Tindakan → Terima Kasih.
  * DATA PENDUKUNG: pembatas Lampiran, Daftar Data Pendukung, lalu per bagian (Kinerja, Alur Panen ke Muat Tidak Tercatat,
  *  Penyebab Naik-Turun Hasil, Keuangan, Tim Kerja): slide ringkasan bagian (GRAFIK KESIMPULAN, MAIN_SUMMARY) + lampiran A1–An.
  * Slide yang datanya kosong otomatis dilewati.
@@ -67,7 +67,7 @@ function generateCustomerDeck() {
   const sectionMaster = findSlideByPlaceholder(pres, '{{section_title}}');   // template CBR: slide pembatas bagian
 
   // Topik detail (lampiran), slide ringkasan owner (deck utama), dan urutannya sudah ditetapkan di planDeck()
-  const topics = plan.topics, anomTopic = plan.anomTopic, conclTopic = plan.conclTopic, introGroup = plan.introGroup;
+  const topics = plan.topics, actTopic = plan.actTopic, introGroup = plan.introGroup;
   const mains = plan.mains, leads = plan.leads, appendix = plan.appendix;
 
   // Slide template
@@ -81,7 +81,7 @@ function generateCustomerDeck() {
   // Buat semua slide dari master, lalu susun ulang urutannya
   const dup = item => { item.slide = master.duplicate(); item.pageId = item.slide.getObjectId(); };
   mains.forEach(dup);
-  [anomTopic, conclTopic].filter(Boolean).forEach(dup);
+  if (actTopic) dup(actTopic);
   appendix.forEach(dup);
   // Slide 3 = Kinerja Bulan Ini (empat pilar KPI); template lama menamainya Ringkasan Eksekutif
   if (introSlide) introSlide.replaceAllText('Ringkasan Eksekutif', `Kinerja Bulan Ini${data.reportP ? ` · ${monthLong(data.reportP)}` : ''}`);
@@ -99,12 +99,12 @@ function generateCustomerDeck() {
     fitSectionLabel(lampDivider.slide, 'Lampiran');
   }
   // Judul slide ({{slide_title}}) diisi setelah AI menjawab: judul berupa jawaban, bukan nama topik.
-  [anomTopic, conclTopic].filter(Boolean).forEach(t => removeInsightCard(t.slide));   // slide lebar penuh: tanpa kartu INSIGHT
+  if (actTopic) removeInsightCard(actTopic.slide);   // slide lebar penuh: tanpa kartu INSIGHT
   if (tocSlide) tocSlide.replaceAllText('Daftar Isi', 'Daftar Lampiran');
 
-  // Deck utama: Kinerja Bulan Ini → 5 slide analisis → Temuan → Actionable Item; lalu Terima Kasih dan lampiran
+  // Deck utama: Kinerja Bulan Ini → 6 slide analisis → Temuan dan Tindakan; lalu Terima Kasih dan lampiran
   const finalOrder = [coverSlide, agendaSlide, introSlide].concat(mains.map(m => m.slide))
-    .concat([anomTopic, conclTopic].filter(Boolean).map(t => t.slide))
+    .concat(actTopic ? [actTopic.slide] : [])
     .concat([closingSlide, lampDivider && lampDivider.slide, tocSlide]).concat(appendix.map(t => t.slide)).filter(Boolean);
   finalOrder.forEach((sl, i) => sl.move(i));
   master.remove();
@@ -116,8 +116,9 @@ function generateCustomerDeck() {
   const tocPageId = tocSlide ? tocSlide.getObjectId() : null;
   const order = pres.getSlides().map(x => x.getObjectId());
   const pageOfId = id => order.indexOf(id) + 1;
-  const allPaged = appendix.concat(mains).concat([anomTopic, conclTopic].filter(Boolean));
+  const allPaged = appendix.concat(mains).concat([actTopic].filter(Boolean));
   allPaged.forEach(t => { t.page = pageOfId(t.pageId); });
+  if (plan.conclTopic && actTopic) { plan.conclTopic.page = actTopic.page; plan.conclTopic.pageId = actTopic.pageId; }
   // Nomor slide di jawaban Claude mengikuti rencana paket; bila template berbeda dari rencana, beri tahu pengguna
   if (allPaged.some(t => t.plannedPage !== t.page)) {
     RUN_WARNINGS.push('Susunan slide template berbeda dari rencana paket, sehingga nomor slide pada jawaban Claude (temuan, rekomendasi, kalimat penghubung) bisa bergeser. Jalankan "Siapkan Template SawitPRO", lalu buat paket baru.');
@@ -141,7 +142,7 @@ function generateCustomerDeck() {
   // Nomor slide -> pageId (untuk judul agenda yang dapat diklik)
   const fixedIds = [introPageId, closingSlide && closingSlide.getObjectId(), lampDivider && lampDivider.pageId].filter(Boolean);
   const pageIdOf = pg => { const f = fixedIds.find(id => pageOfId(id) === pg); if (f) return f;
-    const t = mains.concat([anomTopic, conclTopic].filter(Boolean)).concat(appendix).find(x => x.page === pg); return t ? t.pageId : null; };
+    const t = mains.concat([actTopic].filter(Boolean)).concat(appendix).find(x => x.page === pg); return t ? t.pageId : null; };
   const mainText = m => {
     const r = ai && ai.summaries && ai.summaries[m.id];
     const h = r && r.headline;
@@ -168,8 +169,8 @@ function generateCustomerDeck() {
   }));
   safeDraw('Agenda', agendaPageId, 'agenda', b => drawAgenda(b,
     agenda.items.map(it => Object.assign({}, it, { pageId: pageIdOf((it.pages || [])[0]) })), agenda.outcomes));
-  if (anomTopic) safeDraw(anomTopic.title, anomTopic.pageId, 'anomali', b => drawAnomalyTable(b, anomalyRows, linkOf));
-  if (conclTopic) safeDraw(conclTopic.title, conclTopic.pageId, 'kesimpulan', b => drawConclusionCards(b, actions, linkOf));
+  const faRows = buildFindingActionRows(actions, anomalyRows);
+  if (actTopic) safeDraw(actTopic.title, actTopic.pageId, 'temuan', b => drawFindingActions(b, faRows, linkOf));
   appendix.forEach(t => safeDraw(t.title, t.pageId, t.id, b => {
     t.draw(b, ai);
     drawBackButtons(b, t.mainOf ? { label: `← ${t.mainOf.title}`, pageId: t.mainOf.pageId, primary: true } : null,
@@ -205,16 +206,18 @@ function generateCustomerDeck() {
     writeInsight(slide, mt.insight);
     setSlideSpeakerNotes(slide, `${mt.notes}` + (m.members.length ? `\n\nDetail di lampiran: ${m.members.map(t => `${t.appx} ${t.title} (hlm ${t.page})`).join('; ')}.` : ''));
   });
-  [anomTopic, conclTopic].filter(Boolean).forEach(t => {
-    const slide = pres.getSlideById(t.pageId);
-    if (!slide) return;
-    slide.replaceAllText('{{slide_title}}', t.kind === 'anomali' ? anomalyHeadline(anomalyRows, t.title) : conclusionHeadline(actions, t.title));
-    if (t.kind === 'anomali') setSlideSpeakerNotes(slide, (ai && ai.anomaly_notes) ||
-      anomalyRows.map((a, i) => `${i + 1}. ${a.finding}: ${a.evidence} ${a.argument} Tindak lanjut: ${a.follow_up}`).join('\n'));
-    else setSlideSpeakerNotes(slide, ((ai && ai.conclusion.speaker_notes) ||
-      `Rekomendasi untuk owner: ${actions.map((a, i) => `${i + 1}. ${a.title}. ${a.detail}`).join(' ')}`) +
-      `\n\nRingkasan rekomendasi:\n${actions.map((a, i) => `${i + 1}. [${a.code || '-'}] ${a.title} | dampak: ${a.impact || '-'} | waktu: ${a.timeline || '-'}${a.evidence ? ` | bukti: ${a.evidence}` : ''}`).join('\n')}`);
-  });
+  if (actTopic) {
+    const slide = pres.getSlideById(actTopic.pageId);
+    if (slide) {
+      slide.replaceAllText('{{slide_title}}', findingActionHeadline(faRows, actTopic.title));
+      // Catatan presenter: alasan (mengapa penting) dan detail tindakan yang tidak ditampilkan di slide
+      const temuanNotes = (ai && ai.anomaly_notes) ||
+        anomalyRows.map((a, i) => `${i + 1}. ${a.finding}: ${a.evidence} ${a.argument} Tindak lanjut: ${a.follow_up}`).join('\n');
+      const actNotes = (ai && ai.conclusion.speaker_notes) || `Rekomendasi untuk owner: ${actions.map((a, i) => `${i + 1}. ${a.title}. ${a.detail}`).join(' ')}`;
+      setSlideSpeakerNotes(slide, `TEMUAN\n${temuanNotes}\n\nTINDAKAN\n${actNotes}` +
+        `\n\nRingkasan rekomendasi:\n${actions.map((a, i) => `${i + 1}. [${a.code || '-'}] ${a.title} | dampak: ${a.impact || '-'} | waktu: ${a.timeline || '-'}${a.evidence ? ` | bukti: ${a.evidence}` : ''}`).join('\n')}`);
+    }
+  }
   appendix.forEach(t => {
     const slide = pres.getSlideById(t.pageId);
     if (!slide) return;
@@ -284,6 +287,8 @@ function loadSheetData(sheet) {
   d.fertilizer = buildFertilizerNeed(d);
   d.npk = d.fertilizer;
   d.fertStatus = buildFertilizerStatus(d);
+  // Input mingguan aplikasi dari sheet "Weekly report" (bila nama kebunnya cocok) untuk slide Kelengkapan Pencatatan
+  try { d.weekly = readWeeklyInput(sheet.getParent ? sheet.getParent() : null, [sheet.getName(), d.title], d.reportP); } catch (e) { d.weekly = null; }
   return d;
 }
 
@@ -590,9 +595,9 @@ function fallbackAgenda(plan) {
     { title: 'Kinerja Bulan Ini', desc: 'Panen, penjualan & pendapatan, perawatan, produktivitas · slide 3', minutes: 10, pages: [plan.introPage] },
     sess('Uang dan Hasil Kebun', ['m_uang', 'm_hasil'], 'Laba kotor, struktur biaya, hasil vs potensi umur', 15),
     sess('Blok, Perawatan, dan Pupuk', ['m_blok', 'm_rawat'], 'Blok prioritas, biaya perawatan, status pupuk', 15),
-    sess('Alur Janjang dan Tim', ['m_catat'], 'Panen, muat, terjual; produktivitas tim', 10),
-    plan.anomTopic || plan.conclTopic ? { title: 'Temuan dan Actionable Item', desc: `Hal yang perlu dicek dan tindakan berikutnya · slide ${[plan.anomTopic, plan.conclTopic].filter(Boolean).map(t => t.page).join('–')}`,
-      minutes: 20, pages: [(plan.anomTopic || plan.conclTopic).page] } : null,
+    sess('Alur Janjang, Tim, dan Pencatatan', ['m_catat', 'm_data'], 'Panen, muat, terjual; tim; kelengkapan data', 10),
+    plan.actTopic ? { title: 'Temuan dan Tindakan', desc: `Temuan utama dan tindakan berikutnya · slide ${plan.actTopic.page}`,
+      minutes: 20, pages: [plan.actTopic.page] } : null,
     { title: 'Lampiran', desc: n ? `A1–A${n}: rincian di balik setiap angka, dapat diklik` : 'Rincian di balik setiap angka', minutes: 0, pages: [plan.dividerPage] }
   ].filter(Boolean);
   // Sudut pandang penyedia layanan (SawitPRO/KebunPRO) kepada owner pelanggan: apa yang owner dapatkan dan sepakati bersama
@@ -643,7 +648,7 @@ function attachProducts(actions) {
  * pada jawaban Claude sama dengan nomor di deck.
  * Urutan deck (cara owner membaca laporan bulanan):
  *   DECK UTAMA (maks. 10): cover (1), Agenda (2), Kinerja Bulan Ini (3), Uang Masuk/Keluar/Sisa, Hasil vs Potensi,
- *               Blok Prioritas, Perawatan & Pemupukan, Pencatatan & Produktivitas Tim, Temuan, Actionable Item
+ *               Blok Prioritas, Perawatan & Pemupukan, Alur Janjang & Tim, Kelengkapan Pencatatan, Temuan dan Tindakan
  *   Lalu Terima Kasih, pembatas Lampiran, Daftar Lampiran, dan lampiran per slide utama (tabel panjang berlanjut).
  */
 function planDeck(data) {
@@ -652,8 +657,10 @@ function planDeck(data) {
   const detail = topics.filter(t => t.kind !== 'anomali' && t.kind !== 'conclusion');
   const anomTopic = topics.find(t => t.kind === 'anomali');
   const conclTopic = topics.find(t => t.kind === 'conclusion');
-  if (anomTopic) anomTopic.title = 'Temuan Bulan Ini';
-  if (conclTopic) conclTopic.title = 'Actionable Item';
+  // Temuan dan tindakan digabung dalam SATU slide (setiap temuan langsung dipasangkan dengan tindakannya);
+  // topik kesimpulan tetap ada di daftar topik tetapi tidak punya slide sendiri.
+  if (anomTopic) anomTopic.title = 'Temuan dan Tindakan';
+  if (conclTopic) { conclTopic.title = 'Temuan dan Tindakan'; conclTopic.merged = true; }
 
   // Slide utama: 1 visual kunci + insight + tombol ke lampirannya. Slide tanpa data (tanpa visual & lampiran) dilewati.
   const mains = [];
@@ -681,12 +688,13 @@ function planDeck(data) {
   const introPage = 3;
   mains.forEach(m => { m.page = ++pg; });
   if (anomTopic) anomTopic.page = ++pg;
-  if (conclTopic) conclTopic.page = ++pg;
+  if (conclTopic) conclTopic.page = anomTopic ? anomTopic.page : ++pg;
   const closingPage = ++pg, dividerPage = ++pg, tocPage = ++pg;
   appendix.forEach(t => { t.page = ++pg; });
   introGroup.page = introPage;
-  appendix.concat(mains).concat([anomTopic, conclTopic].filter(Boolean)).forEach(t => { t.plannedPage = t.page; });
-  return { topics, anomTopic, conclTopic, mains, introGroup, leads: [], appendix, introPage, closingPage, dividerPage, tocPage };
+  const actTopic = anomTopic || conclTopic;   // slide gabungan Temuan dan Tindakan
+  appendix.concat(mains).concat([actTopic].filter(Boolean)).forEach(t => { t.plannedPage = t.page; });
+  return { topics, anomTopic, conclTopic, actTopic, mains, introGroup, leads: [], appendix, introPage, closingPage, dividerPage, tocPage };
 }
 
 /**
@@ -1272,7 +1280,7 @@ const SECTION_DESC = {
 
 
 /**
- * DECK UTAMA untuk owner (slide 4–8; slide 3 = Kinerja Bulan Ini, slide 9–10 = Temuan & Actionable Item),
+ * DECK UTAMA untuk owner (slide 4–9; slide 3 = Kinerja Bulan Ini, slide 10 = Temuan dan Tindakan),
  * urut sesuai pertanyaan owner. members = lampiran (bisa diklik dari slide utama).
  */
 const MAIN_GROUPS = [
@@ -1285,7 +1293,9 @@ const MAIN_GROUPS = [
   { id: 'm_rawat', title: 'Perawatan dan Pemupukan', members: ['upkeep', 'upkeepakt', 'blokbiaya', 'pupuk', 'tanah'],
     question: 'Untuk pekerjaan apa biaya perawatan bulan ini, apakah wajar dibanding biasanya, dan apakah pemupukan sudah cukup?' },
   { id: 'm_catat', title: 'Alur Janjang dan Produktivitas Tim', members: ['alurjjg', 'pulangan', 'pulanganalasan', 'tanpaberat', 'restan', 'blokunsale', 'rkh', 'mandorpanen', 'mandormuat', 'rawat'],
-    question: 'Dari janjang yang dipanen bulan ini, berapa yang sudah dimuat dan tercatat terjual, berapa yang belum, dan seberapa produktif tim panen, muat, dan rawat dibanding bulan lalu?' }
+    question: 'Dari janjang yang dipanen bulan ini, berapa yang sudah dimuat dan tercatat terjual, berapa yang belum, dan seberapa produktif tim panen, muat, dan rawat dibanding bulan lalu?' },
+  { id: 'm_data', title: 'Kelengkapan Pencatatan Kebun', members: [],
+    question: 'Seberapa lengkap dan rutin data kebun dicatat bulan ini, dan angka mana di laporan ini yang terpengaruh oleh data yang belum diinput?' }
 ];
 
 /** Bulan kalender sebelum p. */
@@ -1335,6 +1345,13 @@ const MAIN_VISUAL = {
     if (!rt) return null;
     return { draw: b => drawRecordTeam(b, rt), desc: 'atas: alur janjang bulan laporan Dipanen → Dimuat → Terjual (% tiap tahap terhadap tahap sebelumnya, angka bulan lalu di bawahnya) dan saldo yang belum tercatat terjual s.d. akhir bulan; bawah: tiga kartu produktivitas tim (mandor panen dan muat jjg/hari rata-rata, rawat hari kerja) bulan laporan vs bulan lalu dengan rincian per mandor',
       line: rt.facts };
+  },
+  m_data: d => {
+    const s = buildDataCompleteness(d);
+    if (!s) return null;
+    return { summary: s, insight: s.insight, draw: b => drawDataCompleteness(b, s),
+      desc: 'atas: matriks jenis catatan (janjang panen, muat, penjualan, luas panen, biaya, dst.) × 6 bulan terakhir s.d. bulan laporan, kotak hijau = tercatat, abu = belum diinput, kolom kanan = jumlah bulan terisi; bawah (bila tersedia): hari input aplikasi per minggu 8 minggu terakhir dari sheet Weekly report; teks merah = dampak data yang belum diinput ke slide lain',
+      line: s.facts };
   }
 };
 
@@ -1730,6 +1747,7 @@ function dataHeadline(id, d) {
   H.m_rawat = () => { const F2 = d.fertStatus, strong = F2 && (F2.verdict === 'kurang' || F2.verdict === 'berlebih');
     return (strong ? H.pupuk() || [] : []).concat(H.upkeep() || [], H.pupuk() || []); };
   H.m_catat = () => (kebocoran() || []).concat(H.m_tim() || []);
+  H.m_data = () => completenessHeadlines(buildDataCompleteness(d));
   try {
     const list = H[id] ? H[id]() : null;
     // judul = satu baris dan ≤ 45 karakter (aturan gaya); kandidat lebih panjang dilewati
@@ -1737,20 +1755,39 @@ function dataHeadline(id, d) {
   } catch (e) { return null; }
 }
 
-/** Judul slide temuan: jumlah temuan + temuan terbesar bila muat satu baris. */
-function anomalyHeadline(rows, fallback) {
-  if (!rows || !rows.length) return fallback;
-  const top = String(rows[0].finding || '').replace(/\s*\(.*\)$/, '').trim();
-  const h = top ? `${rows.length} temuan, terbesar: ${top.charAt(0).toLowerCase()}${top.slice(1)}` : '';
-  return h && titleFits(h) ? h : `${rows.length} temuan data yang perlu dicek owner`;
+/**
+ * Baris slide Temuan dan Tindakan (maks. 4): setiap tindakan dipasangkan dengan temuan yang dijawabnya.
+ * Temuan = action.finding/evidence; bila kosong dipakai temuan (anomali) yang slide buktinya sama.
+ * Sisa tempat diisi temuan yang belum punya tindakan (tindakannya = tindak lanjut temuan itu).
+ */
+function buildFindingActionRows(actions, anomalies) {
+  const used = [];
+  const pagesOf = x => (x || []).filter(Boolean);
+  const rows = (actions || []).slice(0, 4).map(a => {
+    const bp = pagesOf(a.basis_pages);
+    let an = null;
+    if (!a.finding && !a.evidence) an = (anomalies || []).find((x, i) => used.indexOf(i) < 0 && pagesOf(x.pages).some(pg => bp.indexOf(pg) >= 0)) || null;
+    if (an) used.push(anomalies.indexOf(an));
+    return { finding: a.finding || (an && an.finding) || '', evidence: a.evidence || (an && an.evidence) || '',
+      title: a.title, detail: a.detail || '', priority: a.priority || 'sedang', timeline: a.timeline || '',
+      pages: bp.length ? bp : pagesOf(an && an.pages), product: a.product || null };
+  });
+  (anomalies || []).forEach((x, i) => {
+    if (rows.length >= 4 || used.indexOf(i) >= 0) return;
+    if (rows.some(r => r.finding && x.finding && r.finding === x.finding)) return;
+    rows.push({ finding: x.finding, evidence: x.evidence, title: String(x.follow_up || 'Cek bersama tim kebun').replace(/\s*Solusi SawitPRO:.*$/, ''),
+      detail: '', priority: 'sedang', timeline: '', pages: pagesOf(x.pages), product: null });
+  });
+  return rows;
 }
 
-/** Judul slide rekomendasi: jumlah tindakan + tindakan pertama bila muat satu baris. */
-function conclusionHeadline(actions, fallback) {
-  if (!actions || !actions.length) return fallback;
-  const first = String(actions[0].title || '').trim();
-  const h = first ? `Prioritas: ${first.charAt(0).toLowerCase()}${first.slice(1)}` : '';
-  return h && titleFits(h) ? h : `${actions.length} tindakan prioritas untuk owner`;
+/** Judul slide Temuan dan Tindakan: tindakan prioritas pertama bila muat satu baris. */
+function findingActionHeadline(rows, fallback) {
+  if (!rows || !rows.length) return fallback;
+  const first = String(rows[0].title || '').trim();
+  const cands = [first ? `Prioritas: ${first.charAt(0).toLowerCase()}${first.slice(1)}` : '',
+    `${rows.length} temuan dan tindakan bulan ini`];
+  return cands.find(h => h && h.length <= AI_LIMITS.HEADLINE_MAX_CHARS && titleFits(h)) || fallback;
 }
 
 /**
@@ -1820,6 +1857,8 @@ function insightCardHeight(text) {
 
 /** Insight cadangan slide ringkasan: kalimat pertama dari 2 topik terpenting (maks. 220 karakter). */
 function fallbackMainInsight(m) {
+  if (m.visual && m.visual.insight) return m.visual.insight;
+  if (!m.chartTopic) return '';
   const first = t => String(t.fallback || '').split(/(?<=\.)\s/)[0];
   return trimToSentence([m.chartTopic].concat(m.members.filter(t => t !== m.chartTopic)).slice(0, 2).map(first).join(' '), AI_LIMITS.MAIN_INSIGHT_MAX_CHARS);
 }

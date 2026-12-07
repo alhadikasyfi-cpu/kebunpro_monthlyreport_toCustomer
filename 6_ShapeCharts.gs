@@ -400,63 +400,80 @@ function fitTable(headers, rows, o, width, height) {
 }
 
 /**
- * Kartu rekomendasi 2 × 2 untuk slide Kesimpulan.
- * actions: [{title, detail, priority, basis_pages}]
+ * Slide gabungan TEMUAN DAN TINDAKAN (lebar penuh, maks. 4 baris). Setiap baris = satu kartu:
+ *   nomor | TEMUAN (judul temuan tebal + data/bukti) | → | TINDAKAN (judul tebal + detail + solusi SawitPRO) | prioritas, waktu, tombol bukti.
+ * Tinggi baris mengikuti isi; huruf diperkecil bertahap, lalu detail tindakan dipotong ke kalimat pertama bila tidak muat.
+ * rows: [{finding, evidence, title, detail, priority, timeline, pages, product}]
  */
-function drawConclusionCards(b, actions, linkOf) {
-  // StatusCard CBR: kartu mengikuti isi, kartu satu baris sama tinggi. Nomor dalam lingkaran hijau,
-  // judul card-title ink, isi body muted, baris bawah: titik status + "Prioritas tinggi/sedang" · waktu · dasar slide.
+function drawFindingActions(b, rows, linkOf) {
   const C = DECK_CONFIG.COLOR, L = DECK_CONFIG.LAYOUT, T = DECK_CONFIG.TYPE, W = DECK_CONFIG.WEIGHT;
-  const list = actions.slice(0, 4);
-  const gap = L.CARD_GAP, P = L.CARD_PAD, cols = 2, totalW = L.RIGHT - L.MARGIN;
-  const w = (totalW - gap) / cols, inner = w - 2 * P, d = 27;
-  const titleW = inner - d - 5.6;
-  const meta = a => {
-    const pages = (a.basis_pages || []).filter(Boolean);
-    const hasBtn = linkOf && pages.length && linkOf(pages[0]);   // tombol bukti menggantikan teks "Dasar: slide …"
-    return [a.priority === 'tinggi' ? 'Prioritas tinggi' : 'Prioritas sedang', a.timeline || null, !hasBtn && pages.length ? `Dasar: slide ${pages.join(', ')}` : null].filter(Boolean).join(' · ');
-  };
-  // Produk SawitPRO: satu produk "Solusi SawitPRO: Dokter Sawit (konsultasi agronomis)"; dua produk cukup namanya
+  const list = (rows || []).slice(0, 4);
+  if (!list.length) return;
+  const totalW = L.RIGHT - L.MARGIN, d = 22, headH = 14;
+  let P = 9, gap = 6.75;
+  const metaW = 104, arrowW = 18;
+  const restW = totalW - 2 * P - d - 8 - arrowW - metaW - 8;
+  const findW = restW * 0.44, actW = restW - findW;
+  const xNum = L.MARGIN + P, xFind = xNum + d + 8, xArrow = xFind + findW, xAct = xArrow + arrowW, xMeta = xAct + actW + 8;
   const prodText = a => {
     const ps = (Array.isArray(a.product) ? a.product : (a.product ? [a.product] : [])).filter(p => p && p.name).slice(0, 2);
-    if (!ps.length) return '';
-    return ps.length === 1 ? `Solusi SawitPRO: ${ps[0].name}${ps[0].short ? ` (${ps[0].short})` : ''}` : `Solusi SawitPRO: ${ps.map(p => p.name).join(', ')}`;
+    return ps.length ? `Solusi SawitPRO: ${ps.map(p => p.name).join(', ')}` : '';
   };
-  const metaGap = 9;
+  const firstSentence = t => { const m = String(t || '').match(/^.*?[.!?](\s|$)/); return m ? m[0].trim() : String(t || ''); };
+  let fs = T.BODY, ts = T.CARD_TITLE - 1.5, detailMode = 0;   // 0 detail utuh, 1 kalimat pertama, 2 tanpa detail (detail tetap di catatan presenter)
   const parts = a => {
-    const tH = Math.max(d, estLines(a.title, T.CARD_TITLE, titleW, true) * T.CARD_TITLE * 1.3);
-    const dH = estLines(a.detail, T.BODY, inner) * T.BODY * 1.45;
-    const pT = prodText(a), pH = pT ? estLines(pT, T.CAPTION, inner, true) * T.CAPTION * 1.35 : 0;
-    const mH = Math.max(16, estLines(meta(a), T.CAPTION, inner - 10 - 80, true) * T.CAPTION * 1.4);
-    return { tH, dH, pT, pH, mH, h: P + tH + 6.75 + dH + (pH ? 6.75 + pH : 0) + metaGap + mH + P };
+    const det = detailMode === 2 ? '' : detailMode === 1 ? firstSentence(a.detail) : a.detail;
+    const fH = a.finding ? estLines(a.finding, ts, findW, true) * ts * 1.25 : 0;
+    const eH = a.evidence ? estLines(a.evidence, fs, findW) * fs * 1.3 : 0;
+    const tH = estLines(a.title, ts, actW, true) * ts * 1.25;
+    const dH = det ? estLines(det, fs, actW) * fs * 1.3 : 0;
+    const pT = prodText(a), pH = pT ? estLines(pT, T.CAPTION, actW, true) * T.CAPTION * 1.3 : 0;
+    const left = fH + (fH && eH ? 3 : 0) + eH, right = tH + (dH ? 3 + dH : 0) + (pH ? 3 + pH : 0);
+    return { det, fH, eH, tH, dH, pT, pH, h: 2 * P + Math.max(left, right, d + 24) };
   };
-  // Tinggi baris = isi terpanjang di baris itu; sisa ruang sampai footer dibagi rata (tidak ada tumpang tindih)
-  const rowsN = Math.ceil(list.length / cols);
-  const top0 = L.BODY_TOP, avail = L.BOTTOM - top0 - gap * (rowsN - 1);
-  const need = [];
-  for (let r = 0; r < rowsN; r++) need.push(Math.max.apply(null, list.slice(r * cols, r * cols + cols).map(a => parts(a).h)));
-  const sumNeed = need.reduce((x, y) => x + y, 0);
-  const extra = Math.max(0, (avail - sumNeed) / rowsN);
-  const rowH = need.map(h => h + extra);
-  if (sumNeed > avail + 1) RUN_WARNINGS.push('Kartu rekomendasi: isi lebih tinggi dari ruang slide; persingkat detail rekomendasi.');
+  const need = () => list.reduce((x, a) => x + parts(a).h, 0);
+  let avail = L.BOTTOM - L.BODY_TOP - headH - gap * (list.length - 1);
+  while (need() > avail && (fs > T.TABLE_CELL_MIN || detailMode < 2 || P > 6 || ts > T.TABLE_CELL_MIN + 1)) {
+    if (fs > T.TABLE_CELL_MIN + 0.4) { fs -= 0.5; ts = Math.max(T.BODY, ts - 0.5); }
+    else if (detailMode < 2) detailMode++;
+    else if (P > 6) { P = 6; gap = 4.5; avail = L.BOTTOM - L.BODY_TOP - headH - gap * (list.length - 1); }
+    else ts = Math.max(T.TABLE_CELL_MIN + 1, ts - 0.5);
+  }
+  if (need() > avail + 1) RUN_WARNINGS.push('Slide Temuan dan Tindakan terlalu penuh; persingkat temuan atau detail tindakan.');
+  const extra = Math.max(0, Math.min(10, (avail - need()) / list.length - 1));
+
+  // Kepala kolom
+  const hy = L.BODY_TOP;
+  const head = (t, x, w) => b.text(t, x, hy, w, headH - 2, { size: T.EYEBROW, weight: W.HEAVY, color: C.GREEN, align: 'START', valign: 'TOP', nowrap: true, noGroup: true });
+  head('TEMUAN', xFind, findW); head('TINDAKAN', xAct, actW); head('PRIORITAS', xMeta, metaW);
+
+  let top = L.BODY_TOP + headH;
   list.forEach((a, i) => {
-    const r = Math.floor(i / cols), h = rowH[r], pr = parts(a);
-    const left = L.MARGIN + (i % cols) * (w + gap), top = top0 + rowH.slice(0, r).reduce((x, y) => x + y + gap, 0);
-    b.card(left, top, w, h);
-    const dy = top + P + (pr.tH - d) / 2;   // lingkaran nomor di tengah vertikal terhadap judul
-    b.rect(left + P, dy, d, d, C.GREEN, 'ELLIPSE', true);
-    b.text(String(i + 1), left + P + d / 2 - 16, dy, 32, d, { weight: W.HEAVY, size: T.TOC_TITLE, color: C.ON_GREEN, noGroup: true, nowrap: true });
-    b.text(a.title, left + P + d + 5.6, top + P, titleW, pr.tH, { weight: W.HEAVY, size: T.CARD_TITLE, color: C.INK, align: 'START', valign: 'MIDDLE', lineSpacing: 115, noGroup: true });
-    const dTop = top + P + pr.tH + 6.75;
-    b.text(a.detail, left + P, dTop, inner, pr.dH + 2, { size: T.BODY, color: C.MUTED, align: 'START', valign: 'TOP', lineSpacing: 135, noGroup: true });
-    if (pr.pT) b.text(pr.pT, left + P, dTop + pr.dH + 6.75, inner, pr.pH + 1, { size: T.CAPTION, weight: W.HEAVY, color: C.GREEN, align: 'START', valign: 'TOP', lineSpacing: 120, noGroup: true });
-    // Baris bawah: titik status, teks prioritas, dan tombol lampiran sejajar di tengah satu baris
-    const rowHm = pr.mH, my = top + h - P - rowHm, cy = my + rowHm / 2;
-    b.rect(left + P, cy - 3, 6, 6, a.priority === 'tinggi' ? C.DANGER : C.WARNING, 'ELLIPSE', true);
-    const pg = (a.basis_pages || []).filter(Boolean)[0], lk = pg && linkOf ? linkOf(pg) : null;
-    const btnW = lk ? estWidth(lk.label, T.CAPTION, true) + 18 : 0;
-    b.text(meta(a), left + P + 12, my, inner - 12 - (lk ? btnW + 6 : 0), rowHm, { size: T.CAPTION, weight: W.STRONG, color: C.INK, align: 'START', valign: 'MIDDLE', lineSpacing: 125, noGroup: true });
-    if (lk) b.button(lk.label, left + w - P - btnW, cy - 8, btnW, 16, lk.pageId, { size: T.CAPTION });
+    const pr = parts(a), h = pr.h + extra;
+    b.card(L.MARGIN, top, totalW, h);
+    const cy = top + h / 2;
+    b.rect(xNum, top + P, d, d, a.priority === 'tinggi' ? C.DANGER : C.GREEN, 'ELLIPSE', true);
+    b.text(String(i + 1), xNum + d / 2 - 14, top + P, 28, d, { weight: W.HEAVY, size: T.BODY, color: C.ON_GREEN, noGroup: true, nowrap: true });
+    // Temuan
+    let y = top + P;
+    if (a.finding) { b.text(a.finding, xFind, y, findW - 6, pr.fH, { size: ts, weight: W.HEAVY, color: C.INK, align: 'START', valign: 'TOP', lineSpacing: 115, noGroup: true }); y += pr.fH + 3; }
+    if (a.evidence) b.text(a.evidence, xFind, y, findW - 6, pr.eH + 1, { size: fs, color: C.MUTED, align: 'START', valign: 'TOP', lineSpacing: 120, noGroup: true });
+    // Panah penghubung
+    b.text('→', xArrow, cy - 9, arrowW, 18, { size: T.CARD_TITLE, weight: W.HEAVY, color: C.GREEN, noGroup: true, nowrap: true });
+    // Tindakan
+    y = top + P;
+    b.text(a.title, xAct, y, actW, pr.tH, { size: ts, weight: W.HEAVY, color: C.INK, align: 'START', valign: 'TOP', lineSpacing: 115, noGroup: true });
+    y += pr.tH;
+    if (pr.det) { b.text(pr.det, xAct, y + 3, actW, pr.dH + 1, { size: fs, color: C.MUTED, align: 'START', valign: 'TOP', lineSpacing: 120, noGroup: true }); y += 3 + pr.dH; }
+    if (pr.pT) b.text(pr.pT, xAct, y + 3, actW, pr.pH + 1, { size: T.CAPTION, weight: W.HEAVY, color: C.GREEN, align: 'START', valign: 'TOP', lineSpacing: 115, noGroup: true });
+    // Prioritas, waktu, tombol bukti
+    b.rect(xMeta, top + P + 4, 6, 6, a.priority === 'tinggi' ? C.DANGER : C.WARNING, 'ELLIPSE', true);
+    b.text(a.priority === 'tinggi' ? 'Prioritas tinggi' : 'Prioritas sedang', xMeta + 10, top + P, metaW - 10, 14, { size: T.CAPTION, weight: W.HEAVY, color: C.INK, align: 'START', valign: 'MIDDLE', noGroup: true, nowrap: true });
+    if (a.timeline) b.text(a.timeline, xMeta, top + P + 15, metaW - 4, 12, { size: T.CAPTION, weight: W.STRONG, color: C.MUTED, align: 'START', valign: 'TOP', noGroup: true, nowrap: true });
+    const pg = (a.pages || []).filter(Boolean)[0], lk = pg && linkOf ? linkOf(pg) : null;
+    if (lk) { const bw = Math.min(metaW - 4, estWidth(lk.label, T.CAPTION, true) + 16); b.button(lk.label, xMeta, top + h - P - 16, bw, 16, lk.pageId, { size: T.CAPTION }); }
+    else if (pg) b.text(`Dasar: slide ${pg}`, xMeta, top + h - P - 12, metaW - 4, 12, { size: T.CAPTION, color: C.MUTED, align: 'START', valign: 'TOP', noGroup: true, nowrap: true });
+    top += h + gap;
   });
 }
 
@@ -513,37 +530,6 @@ function drawMandorChart(b, m) {
     b.label(r.name, x0 + gw * (g + 0.5), yb + 18, gw - 4, { weight: DECK_CONFIG.WEIGHT.STRONG, color: C.INK, height: 26 });
   });
   chLegend(b, m.periods.map((p, i) => ({ name: p.partial ? `${p.label} (berjalan)` : p.label, type: 'bar', color: colorOf(i) })));
-}
-
-/* ------------------------------------------------------------------------- */
-/* Anomali: tabel lebar penuh                                                */
-/* ------------------------------------------------------------------------- */
-
-/** rows: [{finding, evidence, argument, follow_up, pages}] (maks 5) */
-function drawAnomalyTable(b, rows, linkOf) {
-  const L = DECK_CONFIG.LAYOUT;
-  const list = (rows || []).slice(0, 4);   // huruf 18px: maks. 4 temuan agar tidak melewati footer
-  if (!list.length) return;
-  // linkOf(page) -> {pageId, label} : tautan ke slide bukti di lampiran (bisa diklik)
-  const links = list.map(a => { const pg = (a.pages || []).filter(Boolean)[0]; return pg && linkOf ? linkOf(pg) : null; });
-  const data = [['Temuan', 'Data / bukti', 'Mengapa penting', 'Tindak lanjut']].concat(list.map((a, i) => [
-    a.finding + (links[i] ? `\n${links[i].label}` : ((a.pages || []).filter(Boolean).length ? ` (slide ${a.pages.filter(Boolean).join(', ')})` : '')),
-    a.evidence, a.argument, a.follow_up
-  ]));
-  // Tabel lebar penuh; tinggi baris diperkirakan dari isi sel terpanjang (baris tabel ikut membesar di Slides)
-  const T = DECK_CONFIG.TYPE, totalW = L.RIGHT - L.MARGIN, ratios = [1.6, 2.2, 2.3, 2.0], sum = 8.1;
-  const cellW = ratios.map(r => totalW * r / sum - 2 * 7.9);
-  // Semua baris setinggi baris terpanjang; huruf diperkecil bertahap sampai tabel muat di atas footer
-  let fs = T.TABLE_CELL, rowH, total;
-  const measure = () => {
-    rowH = Math.max.apply(null, data.slice(1).map(row => Math.max.apply(null, row.map((c, j) => estLines(c, fs, cellW[j], j === 0) * fs * 1.35)) + 13.5));
-    total = 25 + rowH * (data.length - 1);
-  };
-  measure();
-  while (L.BODY_TOP + total > L.BOTTOM && fs > T.TABLE_CELL_MIN) { fs -= 0.5; measure(); }
-  if (L.BODY_TOP + total > L.BOTTOM) RUN_WARNINGS.push('Tabel anomali mungkin melebihi tinggi slide; isi anomali perlu dipersingkat.');
-  b.table(L.MARGIN, L.BODY_TOP, totalW, data, { colWidths: ratios, fontSize: fs, headerSize: T.TABLE_HEADER,
-    rowHeight: rowH, headerHeight: 25, rowLinks: links });
 }
 
 /* ------------------------------------------------------------------------- */

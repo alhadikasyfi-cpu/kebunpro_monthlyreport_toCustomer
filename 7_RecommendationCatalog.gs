@@ -296,7 +296,7 @@ function catalogForPrompt() {
 function fallbackActionsFromCatalog(candidates) {
   return candidates.slice(0, 4).map(c => {
     const r = recoByCode(c.code);
-    return { code: c.code, title: r.title, detail: trimToSentence(`${r.action} Dasar data: ${String(c.evidence).replace(/[.;\s]+$/, "")}.`, AI_LIMITS.ACTION_DETAIL),
+    return { code: c.code, title: r.title, evidence: trimToSentence(String(c.evidence || ''), 100), detail: trimToSentence(r.action, AI_LIMITS.ACTION_DETAIL),
              priority: c.priority, timeline: c.priority === 'tinggi' ? '1–3 bulan' : '3–12 bulan', impact: '', basis_pages: c.pages };
   });
 }
