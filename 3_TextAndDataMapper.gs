@@ -1287,19 +1287,7 @@ const KPI_LIBRARY = {
   pencapaian_marihat: d => d.marihat && {
     name: 'Vs standar Marihat', value: fmtPct(d.marihat.achTon * 100, 0), unit: `kelas ${d.marihat.cls}`,
     note: `${monthShort(d.marihat.month)}: ${fmt(d.marihat.realTonHa, 2)} vs ${fmt(d.marihat.potMon.ton, 2)} ton/ha/bulan` },
-  kebocoran_janjang: d => {
-    const F = d.flow;
-    if (!F) return null;
-    if (F.overSold) return { name: 'Alur panen tak tercatat', value: '–', unit: 'tidak terukur', note: `Terjual ${fmt(F.overSoldPct, 0)}% lebih banyak dari dipanen; catatan panen kurang` };
-    if (!F.lossJjg) return { name: 'Alur panen tak tercatat', value: '0%', unit: '', note: 'Janjang dipanen tercatat sampai terjual' };
-    if (F.lossRp !== null) {
-      const hi = rpParts(F.lossRp, 0);
-      const lo = F.lossRpLow ? rpParts(F.lossRpLow, 0) : null;
-      const value = lo && lo.unit === hi.unit && lo.value !== hi.value ? `${lo.value}–${hi.value}` : hi.value;
-      return { name: 'Nilai belum tercatat', value, unit: hi.unit, note: `${fmt(F.lossJjg, 0)} janjang (${fmt(F.lossPct, 0)}%) belum tercatat sampai terjual` };
-    }
-    return { name: 'Alur panen tak tercatat', value: `${fmt(F.lossPct, 0)}%`, unit: '', note: `${fmt(F.lossJjg, 0)} janjang belum tercatat sampai terjual` };
-  },
+  kebocoran_janjang: d => flowMonthKpi(d),
   laba_bulan_terakhir: d => {
     const s = seriesStats(d.profit);
     if (!s) return null;
@@ -1591,7 +1579,10 @@ function buildFlow(d) {
       // terjual melebihi dipanen + sisa bulan lalu = catatan panen kurang (tidak bisa diukur)
       overSold: sold > avail * (1 + T.FLOW_EXCESS_PCT / 100),
       overSoldPct: avail ? ((sold - avail) / avail) * 100 : 0,
-      soldNoWeight: nw, worst: stepsM.filter(s => s.gap > 0 && s.pct >= 1).sort((a, b) => b.gap - a.gap)[0] || null
+      soldNoWeight: nw, worst: stepsM.filter(s => s.gap > 0 && s.pct >= 1).sort((a, b) => b.gap - a.gap)[0] || null,
+      // ANALISIS PER BULAN (yang disajikan ke owner): panen − terjual DI BULAN YANG SAMA, tanpa sisa bulan sebelumnya.
+      // Negatif = terjual lebih banyak dari dipanen (panen bulan sebelumnya ikut terjual), bukan masalah.
+      gapJjg: panen - sold, gapPct: panen ? ((panen - sold) / panen) * 100 : null, gapRp: panen > sold ? rpM(panen - sold) : null
     };
   };
   const monthly = [];
@@ -1632,79 +1623,55 @@ function buildFlow(d) {
   };
 }
 
+/**
+ * KPI alur janjang BULAN LAPORAN saja: panen − terjual di bulan yang sama, dibandingkan bulan sebelumnya.
+ * Tidak memakai sisa bulan-bulan sebelumnya (angka kumulatif membingungkan owner).
+ */
 function describeFlow(d) {
   const F = d.flow;
   if (!F) return 'Alur janjang: tabel panen-muat-trip-terjual belum tersedia.';
   const L = [];
-  // Bulan laporan vs bulan sebelumnya: angka utama untuk owner (judul, KPI, slide ringkasan)
-  const head = s => `${monthLong(s.p)}: dipanen ${fmt(s.stages[0].total, 0)}${s.carryIn ? ` + sisa belum terjual bulan lalu ${fmt(s.carryIn, 0)}` : ''}, terjual ${fmt(s.stages[s.stages.length - 1].total, 0)} janjang`;
-  const mline = s => s.overSold
-    ? `${head(s)} (terjual ${fmt(s.overSoldPct, 0)}% lebih banyak dari dipanen${s.carryIn ? ' ditambah sisa bulan lalu' : ''}; alur bulan ini TIDAK BISA DIUKUR, kemungkinan catatan panen kurang${s.carryKnown ? '' : ' atau restan sebelum periode data ikut terjual'})`
-    : `${head(s)}${s.carrySold ? ` (termasuk ${fmt(s.carrySold, 0)} sisa bulan lalu yang baru terjual)` : ''}; ` +
-      `belum terjual dari panen bulan ini ${fmt(s.pendingJjg, 0)} janjang (${fmt(s.pendingPct, 0)}%${s.pendingRp ? `, nilai ${fmtRp(s.pendingRp)}` : ''}; wajar, bisa tercatat bulan depan); ` +
-      `BARU belum tercatat dimuat/terjual lebih dari 1 bulan ${fmt(s.lossJjg, 0)} janjang (${fmt(s.lossPct, 1)}%)` +
-      (s.lossRp ? ` ≈ ${fmtRp(s.lossRp)} nilai belum tercatat (BJR ${fmt(s.bjrUsed, 1)} kg × harga Rp${fmt(s.price, 0)}/kg bulan itu)` : '') +
-      (s.agedStock > s.lossJjg ? `; total sisa lama belum tercatat terjual ${fmt(s.agedStock, 0)} janjang (termasuk yang sudah tertahan sejak sebelumnya)` : '') +
-      (s.soldLater ? `; ${fmt(s.soldLater, 0)} janjang sisa sudah terjual di ${monthLong(s.soldLaterP)} (bulan berjalan: terjual melebihi dipanen), jadi tidak dihitung` : '') +
-      (s.worst ? `; selisih terbesar di ${s.worst.from} → ${s.worst.to}` : '');
+  // Bulan laporan vs bulan sebelumnya SAJA: angka utama untuk owner (judul, KPI, slide ringkasan). Tidak ada angka kumulatif.
+  const mline = s => `${monthLong(s.p)}: ` + s.stages.map(x => `${x.name.toLowerCase()} ${fmt(x.total, 0)}`).join(', ') + ' janjang; ' +
+    (s.gapJjg > 0 ? `panen − terjual bulan itu = ${fmt(s.gapJjg, 0)} janjang (${fmt(s.gapPct, 1)}% dari dipanen)${s.gapRp ? ` ≈ ${fmtRp(s.gapRp)} (BJR ${fmt(s.bjrUsed, 1)} kg × harga Rp${fmt(s.price, 0)}/kg)` : ''} belum tercatat terjual`
+      : s.gapJjg < 0 ? `terjual ${fmt(-s.gapJjg, 0)} janjang LEBIH BANYAK dari dipanen bulan itu (panen bulan sebelumnya ikut terjual; wajar)`
+      : 'seluruh panen bulan itu tercatat terjual') +
+    (s.worst ? `; selisih terbesar di ${s.worst.from} → ${s.worst.to} (${fmt(s.worst.gap, 0)} jjg, dicatat ${s.worst.role})` : '');
   if (F.cur) {
-    L.push('Definisi: JANJANG BELUM TERCATAT > 1 BULAN = janjang panen bulan lalu yang sampai akhir bulan laporan belum tercatat dimuat/terjual. ' +
-      'Pada kebanyakan kebun penyebab utamanya adalah data muat/penjualan yang belum diinput, BUKAN janjang hilang; tulis sebagai "alur panen ke muat yang tidak tercatat" ' +
-      'dan sarankan input data setiap hari. Nilai rupiahnya adalah nilai yang BELUM TERCATAT (baru menjadi kerugian bila janjang memang tertahan di lapangan), jangan disebut kerugian pasti. ' +
-      'Janjang lama dianggap terjual lebih dulu, jadi angka ini adalah jumlah MINIMAL. Sisa sejak bulan-bulan sebelumnya ditulis "total sisa lama" dan tidak dihitung ulang. ' +
-      'Selisih panen − terjual BULAN INI ditulis "belum tercatat terjual bulan ini" (wajar, bisa tercatat bulan depan).');
+    L.push('Definisi: alur janjang dianalisis PER BULAN saja = panen − terjual DI BULAN YANG SAMA, dibandingkan dengan bulan sebelumnya. ' +
+      'JANGAN menjumlahkan sisa bulan-bulan sebelumnya, JANGAN menyebut angka kumulatif, saldo, atau "belum tercatat lebih dari sebulan" (owner bingung asal angkanya). ' +
+      'Selisih positif umumnya karena data muat/penjualan belum diinput atau baru terjual awal bulan berikutnya, BUKAN janjang hilang; tulis "belum tercatat terjual" dan sarankan input setiap hari. ' +
+      'Nilai rupiahnya adalah nilai yang BELUM TERCATAT, bukan kerugian pasti. Selisih negatif (terjual > dipanen) berarti panen bulan sebelumnya ikut terjual, bukan masalah.');
     const sm = (F.salesMissing || []).filter(x => (x.p.y * 12 + x.p.m) > (F.cur.p.y * 12 + F.cur.p.m));
     if (sm.length) L.push(`PENJUALAN BELUM DIINPUT: ${sm.map(x => `${monthLong(x.p)} dipanen ${fmt(x.panen, 0)} janjang tetapi muat, jual, dan tonase masih 0`).join('; ')}; ` +
-      `alur bulan itu belum dapat dinilai, angka di bawah sampai ${monthLong(F.cur.p)}. Jangan menulisnya sebagai janjang hilang; sarankan input penjualan.`);
-    L.push(`ALUR PANEN KE MUAT/JUAL BULAN LAPORAN (pakai angka ini untuk judul, KPI, dan ringkasan): ${mline(F.cur)}.`);
-    if (F.prev) {
-      L.push(`- ${F.cur.afterGap ? `Pembanding terakhir (bulan di antaranya tidak ada data; sisa belum terjual tidak dibawa)` : 'Pembanding bulan sebelumnya'}: ${mline(F.prev)}.`);
-      if (!F.cur.overSold && !F.prev.overSold && F.prev.lossRp && F.cur.lossRp !== null) {
-        const ch = ((F.cur.lossRp - F.prev.lossRp) / Math.abs(F.prev.lossRp)) * 100;
-        L.push(`- Nilai janjang belum tercatat > 1 bulan ${monthShort(F.cur.p)} ${ch >= 0 ? 'naik' : 'turun'} ${fmt(Math.abs(ch), 0)}% dibanding ${monthShort(F.prev.p)} (${fmtRp(F.cur.lossRp)} vs ${fmtRp(F.prev.lossRp)}).`);
-      }
-    }
-    L.push(`- Per bulan (belum tercatat terjual bulan itu | belum tercatat > 1 bulan): ${F.monthly.map(s => `${s.label} ${s.salesMissing ? 'penjualan belum diinput' : s.overSold ? 'tidak terukur' : `${fmt(s.pendingJjg, 0)} | ${s.lossRp ? fmtRp(s.lossRp) : fmt(s.lossJjg, 0) + ' jjg'}`}`).join('; ')}.`);
+      `alur bulan itu belum dapat dinilai, angka di bawah memakai ${monthLong(F.cur.p)}. Jangan menulisnya sebagai janjang hilang; sarankan input penjualan.`);
+    L.push(`ALUR JANJANG BULAN LAPORAN (pakai angka ini untuk judul, KPI, dan ringkasan): ${mline(F.cur)}.`);
+    if (F.prev) L.push(`- Pembanding ${F.cur.afterGap ? 'terakhir yang terukur' : 'bulan sebelumnya'}: ${mline(F.prev)}.`);
+    L.push(`- Per bulan (panen − terjual bulan itu): ${F.monthly.map(s => `${s.label} ${s.salesMissing ? 'penjualan belum diinput' : `${fmt(s.gapJjg, 0)} jjg (${fmt(s.gapPct, 0)}%)`}`).join('; ')}.`);
   }
-  L.push(`ALUR JANJANG KUMULATIF (konteks saja, ${F.months} bulan, ${monthLong(F.firstP)}–${monthLong(F.lastP)}): ` +
-    F.stages.map(s => `${s.name} ${fmt(s.total, 0)}${s.note ? ` (${s.note})` : ''}`).join(' → ') + '.');
   if (F.tripMerged) L.push('- Tahap masuk trip belum dicatat terpisah (sama dengan dimuat), jadi tidak ditampilkan di corong.');
-  if (F.soldNoWeight) L.push(`- Tahap Terjual = janjang yang data penjualannya sudah diinput + yang belum; ${fmt(F.soldNoWeight, 0)} janjang (${fmtPct((F.soldNoWeight / F.stages[F.stages.length - 1].total) * 100, 0)}) data penjualannya (berat) belum diinput.`);
-  F.steps.forEach(s => {
-    if (s.gap > 0) L.push(`- ${s.from} → ${s.to}: berkurang ${fmt(s.gap, 0)} janjang (${fmt(s.pct, 1)}%)` +
-      (s.rp ? ` ≈ ${s.rpLow ? `${fmtRp(s.rpLow)}–` : ''}${fmtRp(s.rp)}` : '') + `; tahap ini dicatat ${s.role}.` + (s.loss ? ' Selisih TIDAK TERCATAT di atas ambang.' : ''));
-    else if (s.gap < 0) L.push(`- ${s.from} → ${s.to}: tahap berikut LEBIH BESAR ${fmt(-s.gap, 0)} janjang (${fmt(-s.pct, 1)}%)` +
-      (s.excess ? '; kemungkinan pencatatan tahap sebelumnya kurang atau restan dari periode sebelumnya.' : '; masih dalam batas wajar (selisih waktu).'));
-    else L.push(`- ${s.from} → ${s.to}: seimbang.`);
-  });
-  if (F.lossJjg) L.push(`- Total janjang dipanen yang belum tercatat sampai terjual: ${fmt(F.lossJjg, 0)} (${fmt(F.lossPct, 1)}%)` +
-    (F.lossRp ? ` ≈ nilai belum tercatat ${F.lossRpLow ? `${fmtRp(F.lossRpLow)} sampai ` : ''}${fmtRp(F.lossRp)}` +
-      ` (janjang belum tercatat × BJR × harga rata-rata Rp${fmt(F.price, 0)}/kg; BJR ${F.bjrLow ? `${fmt(F.bjrLow, 1)} kg [tonase ÷ janjang dipanen] sampai ` : ''}${fmt(F.bjrUsed, 1)} kg [${F.bjrSource}]).` : '.'));
+  const cnw = F.cur && F.cur.soldNoWeight, cSold = F.cur && F.cur.stages[F.cur.stages.length - 1].total;
+  if (cnw && cSold) L.push(`- Tahap Terjual = janjang yang data penjualannya sudah diinput + yang belum; ${monthLong(F.cur.p)}: ${fmt(cnw, 0)} dari ${fmt(cSold, 0)} janjang terjual (${fmtPct(cnw / cSold * 100, 0)}) data penjualannya (berat) belum diinput.`);
   L.push(`- Tonase di sheet berasal dari janjang ${DECK_CONFIG.TONASE_BASIS === 'terjual' ? 'terjual' : 'dipanen'}; BJR dan nilai yang belum tercatat dihitung atas dasar itu.`);
-  if (F.overSold) {
-    L.push(`PERLU DICEK: janjang terjual ${fmt(F.overSoldPct, 1)}% LEBIH BANYAK dari janjang dipanen selama periode (${fmt(F.stages[F.stages.length - 1].total, 0)} vs ${fmt(F.stages[0].total, 0)}); pencatatan panen belum lengkap sehingga alur panen ke muat TIDAK BISA DIUKUR (bukan berarti 0%).`);
-    if (F.shortMonths.length) L.push(`- Bulan dengan janjang dipanen lebih banyak dari yang terjual: ${F.shortMonths.slice(0, 5).map(x => `${monthLong(x.p)} ${fmt(x.gap, 0)} jjg`).join(', ')} (sebagian bisa terjual bulan berikutnya).`);
-  }
-  if (F.worst) L.push(`- Bottleneck terbesar: ${F.worst.from} → ${F.worst.to} (${F.worst.role}).`);
   // Tidak ditulis bila banyak janjang terjual tanpa berat: selisihnya terutama karena tonase janjang itu tidak tercatat
   const nwShare = d.noWeight ? d.noWeight.share : 0;
   if (DECK_CONFIG.TONASE_BASIS === 'terjual' && F.bjrSold && F.bjrPanen && F.bjrSold > F.bjrPanen * 1.15 && nwShare <= DECK_CONFIG.THRESHOLDS.NOWEIGHT_PCT && !F.overSold) {
     L.push(`- BJR berbasis janjang terjual ${fmt(F.bjrSold, 1)} kg vs berbasis janjang dipanen ${fmt(F.bjrPanen, 1)} kg: BJR rendah kemungkinan sebagian karena janjang yang dipanen tidak semuanya sampai terjual (tonase hanya dari janjang terjual).`);
   }
   const gaps = F.monthlyGap.filter(g => g.value > 0).sort((a, b) => b.value - a.value).slice(0, 3);
-  if (gaps.length) L.push(`- Bulan dengan selisih panen-muat terbesar: ${gaps.map(g => `${monthLong(g.p)} ${fmt(g.value, 0)} jjg`).join(', ')}; selisih kumulatif akhir ${fmt(F.monthlyGap[F.monthlyGap.length - 1].cum, 0)} jjg.`);
+  if (gaps.length) L.push(`- Bulan dengan selisih panen − muat terbesar (per bulan): ${gaps.map(g => `${monthLong(g.p)} ${fmt(g.value, 0)} jjg`).join(', ')}.`);
   if (F.panenVsTotal !== null && F.panenVsTotal > 2) L.push(`TIDAK KONSISTEN (${fmt(F.panenVsTotal, 0)}%): jjg dipanen di tabel alur berbeda dengan total janjang dipanen di tabel produksi.`);
   F.mandor.forEach(m => {
     const diff = Math.abs(m.mandorTotal / m.flowTotal - 1) * 100;
     L.push(`- ${m.label} mandor ${m.role} (${m.names.join(', ')}): total ${fmt(m.mandorTotal, 0)} jjg vs tabel alur ${fmt(m.flowTotal, 0)} jjg${diff > 10 ? ' (berbeda >10%, perlu dicocokkan)' : ' (cocok)'}.`);
   });
   // Temuan alur tidak tercatat memakai bulan laporan (bukan kumulatif), agar sama dengan KPI dan judul
-  const lossSrc = F.cur && !F.cur.overSold ? F.cur : null;
-  (lossSrc ? lossSrc.steps : F.steps).filter(s => s.loss).forEach(s => L.push(`PERLU DICEK: alur panen tidak tercatat ${lossSrc ? monthLong(lossSrc.p) : 'kumulatif'} ${s.from} → ${s.to} ${fmt(s.gap, 0)} jjg (${fmt(s.pct, 0)}%)${s.rp ? ` ≈ ${fmtRp(s.rp)}` : ''}; kemungkinan besar belum diinput, minta ${s.role} menginput setiap hari.`));
+  const lossSrc = F.cur || null;
+  (lossSrc ? lossSrc.steps : []).filter(s => s.loss).forEach(s => L.push(`PERLU DICEK: alur panen tidak tercatat ${monthLong(lossSrc.p)} ${s.from} → ${s.to} ${fmt(s.gap, 0)} jjg (${fmt(s.pct, 0)}%)${s.rp ? ` ≈ ${fmtRp(s.rp)}` : ''}; kemungkinan besar belum diinput, minta ${s.role} menginput setiap hari.`));
   if (F.soldVsMain && F.soldVsMain.length) L.push(`TIDAK KONSISTEN: janjang terjual di tabel alur berbeda dengan tabel utama (penjualan sudah + belum diinput) pada ${F.soldVsMain.length} bulan, ` +
     `mis. ${F.soldVsMain.slice(0, 3).map(x => `${monthShort(x.p)} alur ${fmt(x.flow, 0)} vs utama ${fmt(x.main, 0)} (belum diinput ${fmt(x.nwFlow, 0)} vs ${fmt(x.nwMain, 0)})`).join('; ')}; ` +
     'angka penjualan belum diinput memakai tabel utama, corong memakai tabel alur. Samakan pencatatan kedua tabel.');
-  F.steps.filter(s => s.excess).forEach(s => L.push(`PERLU DICEK: janjang ${s.to.toLowerCase()} melebihi ${s.from.toLowerCase()} ${fmt(-s.gap, 0)} jjg; cek pencatatan panen dan restan awal periode.`));
+  (lossSrc ? lossSrc.steps : []).filter(s => s.excess).forEach(s => L.push(`Catatan ${monthLong(lossSrc.p)}: janjang ${s.to.toLowerCase()} melebihi ${s.from.toLowerCase()} ${fmt(-s.gap, 0)} jjg; umumnya restan bulan sebelumnya ikut ${s.to.toLowerCase()}, cek bila berulang.`));
   return L.join('\n');
 }
 

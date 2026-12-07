@@ -565,10 +565,11 @@ function drawFlowFunnel(b, F) {
     }
   });
   // Corong bulanan: selisih bulan ini belum tentu masalah (bisa tercatat terjual bulan depan); yang dipantau = panen lama yang belum tercatat
-  if (F.pendingJjg !== undefined && !F.overSold) {
-    const t = `Panen bulan lalu yang belum tercatat terjual: ${fmt(F.lossJjg, 0)} jjg` +
-      (F.lossRp ? ` ≈ ${fmtRpShort(F.lossRp)}` : '') + (F.lossJjg ? ' (umumnya belum diinput).' : '.');
-    b.text(t, A.left, Math.min(y + 4, A.top + A.height - 16), A.width, 16, { align: 'START', valign: 'TOP', size: 8.4, color: F.lossJjg ? C.DANGER : C.MUTED, weight: DECK_CONFIG.WEIGHT.HEAVY });
+  if (F.gapJjg !== undefined) {   // selisih BULAN ITU saja (panen − terjual di bulan yang sama)
+    const bad = F.gapPct !== null && F.gapPct >= DECK_CONFIG.THRESHOLDS.FLOW_LOSS_PCT;
+    const t = F.gapJjg > 0 ? `Panen ${monthShort(F.p)} belum tercatat terjual: ${fmt(F.gapJjg, 0)} jjg (${fmt(F.gapPct, 0)}%)${F.gapRp ? ` ≈ ${fmtRpShort(F.gapRp)}` : ''} (umumnya belum diinput).`
+      : `Panen ${monthShort(F.p)} seluruhnya tercatat terjual.`;
+    b.text(t, A.left, Math.min(y + 4, A.top + A.height - 16), A.width, 16, { align: 'START', valign: 'TOP', size: 8.4, color: bad ? C.DANGER : C.MUTED, weight: DECK_CONFIG.WEIGHT.HEAVY });
   }
 }
 
@@ -752,7 +753,7 @@ function drawBlockPriority(b, P) {
 
 /**
  * Atas : alur janjang bulan laporan (kotak per tahap, panah dengan % terhadap tahap sebelumnya, angka bulan lalu abu-abu)
- *        + satu kalimat saldo "belum tercatat terjual s.d. akhir bulan" (= angka judul slide) dan penjelasan singkat.
+ *        + satu kalimat selisih panen − terjual BULAN ITU vs bulan lalu (= angka judul slide, bukan kumulatif) dan penjelasan singkat.
  * Bawah: kartu produktivitas tim Panen / Muat / Rawat: rata-rata bulan laporan vs bulan lalu + rincian per mandor.
  */
 function drawRecordTeam(b, rt) {
@@ -785,17 +786,18 @@ function drawRecordTeam(b, rt) {
       }
     });
     y += boxH + 8;
-    // Saldo belum tercatat terjual (sama dengan judul) + penjelasan
-    const mon = monthShort(F.p), bad = F.balancePct !== null && F.balancePct >= DECK_CONFIG.THRESHOLDS.FLOW_LOSS_PCT;
-    const l1 = F.overSold ? `Terjual melebihi panen ${mon} + sisa sebelumnya: sebagian panen belum diinput.`
-      : `Belum tercatat terjual s.d. akhir ${mon}: ${fmt(F.balance, 0)} jjg${F.balanceRp ? ` ≈ ${fmtRpShort(F.balanceRp)}` : ''}` +
-        ` (${F.carryIn ? `sisa sebelumnya ${fmt(F.carryIn, 0)} + ` : ''}panen ${fmt(F.panen, 0)} − terjual ${fmt(F.sold, 0)})`;
+    // Selisih BULAN ITU SAJA (panen − terjual di bulan yang sama; sama dengan judul) vs bulan sebelumnya. Tanpa sisa/kumulatif.
+    const mon = monthShort(F.p), bad = F.gapPct !== null && F.gapPct >= DECK_CONFIG.THRESHOLDS.FLOW_LOSS_PCT;
+    const pvTxt = F.prevP && F.prevGap !== null ? ` · ${monthShort(F.prevP)}: ${F.prevGap > 0 ? `${fmt(F.prevGap, 0)} jjg (${fmt(F.prevGapPct, 0)}%)` : 'seluruh panen terjual'}` : '';
+    const l1 = (F.gap > 0 ? `Panen ${mon} belum tercatat terjual: ${fmt(F.gap, 0)} jjg (${fmt(F.gapPct, 0)}% dari dipanen)${F.gapRp ? ` ≈ ${fmtRpShort(F.gapRp)}` : ''}`
+      : F.gap < 0 ? `Panen ${mon} seluruhnya tercatat terjual; terjual ${fmt(-F.gap, 0)} jjg lebih banyak dari dipanen (panen bulan sebelumnya ikut terjual)`
+      : `Panen ${mon} seluruhnya tercatat terjual`) + pvTxt + '. Dihitung per bulan: panen − terjual di bulan yang sama.';
     const l2 = [rt.p && mkey(rt.p) !== mkey(F.p) ? `Muat dan penjualan ${monthShort(rt.p)} belum diinput, alur memakai ${mon}.` : '',
-      F.muatOver && !F.overSold ? 'Dimuat > dipanen: restan bulan lalu ikut dimuat, atau sebagian panen belum diinput.' : '',
+      F.muatOver ? 'Dimuat > dipanen: restan bulan lalu ikut dimuat, atau sebagian panen belum diinput.' : '',
       F.noWeight ? `${fmt(F.noWeight, 0)} janjang terjual belum diinput data penjualannya (berat).` : '',
       !F.muatOver && !F.noWeight && bad ? 'Pastikan muat dan penjualan diinput setiap hari agar alur tercatat lengkap.' : ''].filter(Boolean).join(' ');
     const h1 = estLines(l1, T.CAPTION + 0.5, A.width) * (T.CAPTION + 0.5) * 1.3;
-    b.text(l1, A.left, y, A.width, h1, { size: T.CAPTION + 0.5, weight: W.HEAVY, color: F.overSold || bad ? C.DANGER : C.GREEN, align: 'START', valign: 'TOP', noGroup: true, lineSpacing: 115 });
+    b.text(l1, A.left, y, A.width, h1, { size: T.CAPTION + 0.5, weight: W.HEAVY, color: bad ? C.DANGER : C.GREEN, align: 'START', valign: 'TOP', noGroup: true, lineSpacing: 115 });
     y += h1 + 2;
     // Janjang pulangan bulan ini (kolom pulangan dipakai): jumlah, % dari dimuat, alasan terbanyak
     const R = F.ret;

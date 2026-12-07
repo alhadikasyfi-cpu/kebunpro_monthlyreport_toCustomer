@@ -97,9 +97,9 @@ const RECO_CATALOG = [
     topics: ['mandormuat', 'mandorpanen'],
     when: (d, ctx) => {
       // hanya bila ada janjang yang tertahan > 1 bulan (selisih satu bulan saja bisa karena waktu muat/jual)
-      const F = d.flow, held = F && F.cur && !F.cur.overSold && F.cur.lossJjg > 0;
-      const st = held && F.steps.find(x => x.from === 'Dipanen' && x.loss);
-      if (st) return { evidence: `${fmt(st.gap, 0)} jjg (${fmt(st.pct, 0)}%) dipanen belum tercatat dimuat${st.rp ? ` ≈ ${fmtRp(st.rp)}` : ''}; bila data muat sudah lengkap, berarti kapasitas muat kurang`, priority: 'sedang' };
+      const F = d.flow, c = F && F.cur, held = c && c.gapPct > DECK_CONFIG.THRESHOLDS.FLOW_LOSS_PCT;
+      const st = held && c.steps.find(x => x.from === 'Dipanen' && x.loss);
+      if (st) return { evidence: `${monthShort(c.p)}: ${fmt(st.gap, 0)} jjg (${fmt(st.pct, 0)}%) dipanen belum tercatat dimuat${st.rp ? ` ≈ ${fmtRp(st.rp)}` : ''}; bila data muat sudah lengkap, berarti kapasitas muat kurang`, priority: 'sedang' };
       // hanya temuan restan bertanda tertahan (muat < panen), bukan "dimuat melebihi dipanen"
       const a = (ctx.detected || []).find(x => /restan/.test(x.text) && !/melebihi|penjualannya belum tercatat/.test(x.text)); return a ? { evidence: a.text.replace(/^PERLU DICEK:\s*/, ''), priority: 'sedang' } : null; } },
 
@@ -164,12 +164,11 @@ const RECO_CATALOG = [
     signals: 'Janjang dipanen belum tercatat dimuat/terjual di atas ambang; selisih menumpuk tiap bulan (umumnya karena data belum diinput).',
     topics: ['alurjjg', 'restan', 'mandormuat'],
     when: d => { const F = d.flow; if (!F) return null;
-      // bulan laporan dulu (dibanding bulan sebelumnya); kumulatif hanya bila bulan laporan tidak terukur
-      const c = F.cur && !F.cur.overSold ? F.cur : null, p = F.prev && !F.prev.overSold ? F.prev : null;
-      if (c && c.lossJjg && c.lossPct > DECK_CONFIG.THRESHOLDS.FLOW_LOSS_PCT) return { evidence: `${monthShort(c.p)}: ${fmt(c.lossJjg, 0)} jjg (${fmt(c.lossPct, 0)}%) panen bulan sebelumnya belum tercatat terjual${c.lossRp ? ` ≈ ${fmtRp(c.lossRp)}` : ''}` +
-        (p && p.lossRp && c.lossRp ? ` vs ${monthShort(p.p)} ${fmtRp(p.lossRp)}` : '') + (c.worst ? `; selisih terbesar di ${c.worst.from} → ${c.worst.to}` : ''), priority: 'tinggi' };
-      if (c || !F.worst || !F.steps.some(x => x.loss)) return null;
-      return { evidence: `kumulatif ${fmt(F.lossJjg, 0)} jjg (${fmt(F.lossPct, 0)}%) belum tercatat sampai terjual${F.lossRp ? ` ≈ ${fmtRp(F.lossRp)}` : ''}; terbesar di ${F.worst.from} → ${F.worst.to}`, priority: 'tinggi' }; } },
+      // hanya bulan laporan (panen − terjual bulan itu) dibanding bulan sebelumnya; tidak ada angka kumulatif
+      const c = F.cur, p = F.prev;
+      if (c && c.gapJjg > 0 && c.gapPct > DECK_CONFIG.THRESHOLDS.FLOW_LOSS_PCT) return { evidence: `${monthShort(c.p)}: ${fmt(c.gapJjg, 0)} jjg (${fmt(c.gapPct, 0)}%) panen bulan itu belum tercatat terjual${c.gapRp ? ` ≈ ${fmtRp(c.gapRp)}` : ''}` +
+        (p ? ` vs ${monthShort(p.p)} ${fmt(Math.max(0, p.gapPct || 0), 0)}%` : '') + (c.worst ? `; selisih terbesar di ${c.worst.from} → ${c.worst.to}` : ''), priority: 'tinggi' };
+      return null; } },
 
   { code: 'R19', title: 'Samakan pencatatan panen dan muat',
     action: 'Pastikan setiap janjang dicatat saat panen di TPH; janjang dimuat yang melebihi panen menandakan pencatatan panen kurang atau restan yang tidak tercatat.',

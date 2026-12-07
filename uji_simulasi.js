@@ -165,14 +165,14 @@ ok(acts[0].product.map(x => x.name).join() === 'Uji Tanah Dokter Sawit,Uji Daun 
 const kd = run(`({ produksiActual: true, targets: { tbs: 250 }, produksi: [{p:{y:2026,m:7},value:210},{p:{y:2026,m:8},value:234.8}],
   yield: [{p:{y:2026,m:7},value:1.1},{p:{y:2026,m:8},value:1.3}], bjr: [{p:{y:2026,m:7},value:7.0},{p:{y:2026,m:8},value:6.4}], bjrSoldCum: 6.4, marihat: { cls:'S3', month:{y:2026,m:8}, monthLabel:'September 2026', pot:{ rbt:14.1, ton:28 }, potMon:{ rbt:14.1, ton:28/12, jjgHa:166, rjt:1 }, achTon:0.29, realTonHa:0.68 },
   revenueTotal: [{p:{y:2026,m:7},value:2.1e8},{p:{y:2026,m:8},value:2.75e8}], flow: { overSold:false, lossJjg: 9256, lossPct: 51.4, lossRp: 6.569e8,
-    cur: { p:{y:2026,m:8}, overSold:false, lossJjg: 1500, lossPct: 20, lossRp: 6.0e7 }, prev: { p:{y:2026,m:7}, overSold:false, lossJjg: 900, lossPct: 12, lossRp: 4.0e7 } } })`);
+    cur: { p:{y:2026,m:8}, overSold:false, lossJjg: 1500, lossPct: 20, lossRp: 6.0e7, gapJjg: 1500, gapPct: 20, gapRp: 6.0e7 }, prev: { p:{y:2026,m:7}, overSold:false, lossJjg: 900, lossPct: 12, lossRp: 4.0e7, gapJjg: 900, gapPct: 12, gapRp: 4.0e7 } } })`);
 ctx.kd = kd; const kp = run('computeOwnerKpis(kd)');
 console.log(kp.map(k => `   ${k.name}: ${k.value} ${k.unit} | ${k.note} [${k.tone}]`).join('\n'));
 ok(kp[0].note === 'Target 250 ton · tercapai 94%' && kp[0].tone === 'neutral', 'TBS vs target owner');
 ok(/vs rata-rata 2 bulan/.test(kp[1].note) && kp[1].tone === 'good', 'yield vs rata-rata periode');
 ok(kp[2].name === 'BJR Sep 26' && /▼ 4% vs rata-rata 2 bulan \(6,7 kg\)/.test(kp[2].note) && kp[2].tone === 'bad', 'BJR bulan laporan vs rata-rata periode (tanpa target)');
 ok(/▲ 31% vs Agu 26/.test(kp[3].note), 'pendapatan vs bulan lalu');
-ok(kp[5].name === 'Nilai belum tercatat Sep 26' && kp[5].value === '60,0' && /1\.500 jjg belum tercatat >1 bln · ▲ 50% vs Agu 26/.test(kp[5].note) && kp[5].tone === 'bad', 'alur panen tidak tercatat BULAN LAPORAN (bukan kumulatif) vs bulan lalu');
+ok(kp[5].name === 'Belum tercatat terjual Sep 26' && kp[5].value === '1.500' && /^20% dari dipanen ≈ .*· Agu 26: 900 jjg \(12%\)$/.test(kp[5].note) && kp[5].tone === 'bad' && !/9\.256|>1 bln|kumulatif/.test(JSON.stringify(kp[5])), `alur panen BULAN LAPORAN saja (bukan kumulatif) vs bulan lalu: ${kp[5].name} ${kp[5].value} | ${kp[5].note}`);
 run('kd.targets = { tbs: null, yield: null, bjr: null, revenue: null }');
 const kn = run('computeOwnerKpis(kd)');
 console.log(kn.slice(0, 4).map(k => `   ${k.name}: ${k.value} ${k.unit} | ${k.note} [${k.tone}]`).join('\n'));
@@ -338,13 +338,19 @@ delete ctx2.dR.partialFlow;
 ok(FR2[2].lossJjg === 2000 && FR2[2].agedStock === 2000 && FR2[2].pendingJjg === 20000 && FR2[2].lossRp > 0,
   `janjang lama terjual lebih dulu: Jul menjual sisa Jun dulu, Agu baru tertahan >1 bulan ${FR2[2].lossJjg} jjg (jumlah minimal), panen Agu belum terjual ${FR2[2].pendingJjg}`);
 const k2 = run2('computeOwnerKpis(D2)').find(k => /tercatat/i.test(k.name));
-ok(k2 && /Sep 26/.test(k2.name) && /pastikan muat & jual diinput/.test(k2.note), `KPI alur panen tidak tercatat: ${k2 && `${k2.name} ${k2.value} ${k2.unit} | ${k2.note}`}`);
+ok(k2 && /^Belum tercatat terjual Sep 26$/.test(k2.name) && /% dari dipanen/.test(k2.note) && /· Agu 26: /.test(k2.note), `KPI alur panen tidak tercatat: ${k2 && `${k2.name} ${k2.value} ${k2.unit} | ${k2.note}`}`);
 ok(P2.mains.every(m => (m.visual && m.visual.desc && m.visual.line) || m.chartTopic) && !P2.mains.find(m => m.id === 'm_rawat').visual && P2.mains.find(m => m.id === 'm_rawat').chartTopic.id === 'pupuk',
   `semua slide utama punya visual (tanpa data upkeep, slide Perawatan memakai tabel status pupuk): ${P2.mains.map(m => `${m.id}=${m.visual ? 'visual' : m.chartTopic.id}`).join(', ')}`);
 ok(P2.appendix.some(t => t.id === 'tanah') && P2.appendix.some(t => t.id === 'pupuk') && P2.appendix.find(t => t.id === 'tanah').mainOf.id === 'm_rawat', 'lampiran Jenis Tanah & Status Pupuk masuk slide Perawatan dan Pemupukan');
 const pk2 = run2('buildClaudePacket(D2, P2)');
-ok(/ALUR PANEN KE MUAT\/JUAL BULAN LAPORAN/.test(pk2.text) && /JENIS TANAH BLOK/.test(pk2.text) && /REKOMENDASI PUPUK PREDIKSI/.test(pk2.text) && /NERACA HARA/.test(pk2.text) && /grafik kesimpulan/.test(pk2.text) && /Uji Tanah Dokter Sawit/.test(pk2.text) && !/Robert C/.test(pk2.text),
+ok(/ALUR JANJANG BULAN LAPORAN/.test(pk2.text) && /PER BULAN saja/.test(pk2.text) && /JENIS TANAH BLOK/.test(pk2.text) && /REKOMENDASI PUPUK PREDIKSI/.test(pk2.text) && /NERACA HARA/.test(pk2.text) && /grafik kesimpulan/.test(pk2.text) && /Uji Tanah Dokter Sawit/.test(pk2.text) && !/Robert C/.test(pk2.text),
   'paket: kebocoran bulan laporan, jenis tanah, kebutuhan pupuk, grafik kesimpulan, produk uji tanah; nama tetap disamarkan');
+const fd2 = run2('describeFlow(D2)').split('\n').filter(l => !/^Definisi:/.test(l)).join('\n');
+ok(!/s\.d\. akhir|saldo|sisa sebelumnya|kumulatif|tertahan >1|lebih dari sebulan/i.test(fd2) && !/\b1\.150 janjang \(3%\)/.test(fd2) && /ALUR JANJANG BULAN LAPORAN/.test(fd2) && /Pembanding bulan sebelumnya/.test(fd2),
+  'paket alur janjang: hanya bulan laporan + bulan sebelumnya, tanpa angka kumulatif/saldo');
+const hk = run2(`(function(){ const o = buildRecordTeam; buildRecordTeam = () => ({ flow: { p:{y:2026,m:9}, prevP:{y:2026,m:8}, gap: 7785, gapPct: 100, prevGap: 3987, prevGapPct: 96.3, panen: 7785, sold: 0 } });
+  try { return dataHeadline('m_catat', D2); } finally { buildRecordTeam = o; } })()`);
+ok(hk.length <= 45 && /^100% panen Okt .*Sep 96%/.test(hk), `judul slide 8 tetap berpembanding bulan lalu walau angka 3 digit: "${hk}" (${hk.length} karakter)`);
 const rc2 = run2('detectRecommendations(D2, P2.topics, detectAnomalies(P2.topics, D2))').map(r => r.code);
 ok(rc2.indexOf('R22') >= 0 && rc2.indexOf('R24') >= 0, `rekomendasi terindikasi: ${rc2.join(', ')} (R22 uji tanah, R24 pupuk sesuai tanah)`);
 const ap2 = run2(`attachProducts([{ code: 'R22' }, { code: 'R24' }, { code: 'R04' }])`);
@@ -732,10 +738,11 @@ ok(nf.join() === '19644,20567,16283', `template alur baru (Janjang Panen/Muat/Te
 const s8 = run2(`(function(){ RUN_WARNINGS = []; const rt = buildRecordTeam(D2), b = new SlideBatch('pg','s8'); drawRecordTeam(b, rt);
   return { rt, h: dataHeadline('m_catat', D2), req: JSON.stringify(b.req), texts: b.texts }; })()`);
 const fl8 = s8.rt.flow;
-ok(fl8 && fl8.balance === fl8.carryIn + fl8.panen - fl8.sold || (fl8 && fl8.aged > 0) || (fl8 && fl8.overSold), 'slide 8: saldo belum tercatat terjual = sisa sebelumnya + panen − terjual');
+ok(fl8 && fl8.gap === fl8.panen - fl8.sold && fl8.balance === undefined && fl8.carryIn === undefined && /Dihitung per bulan/.test(s8.req) && !/s\.d\. akhir|kumulatif|saldo|sisa sebelumnya|>1 bulan|lebih dari sebulan/i.test(s8.req + s8.h),
+  `slide 8: hanya bulan laporan vs bulan lalu (selisih ${fl8 && fl8.gap} = panen ${fl8 && fl8.panen} − terjual ${fl8 && fl8.sold}); tanpa angka kumulatif/saldo`);
 ok(/Alur janjang/.test(s8.req) && /Produktivitas tim/.test(s8.req) && s8.rt.tiles.some(t => t.key === 'panen') &&
    s8.texts.every(t => t.y + t.h <= CSA.top + CSA.height + 1 && t.x + t.w <= CSA.left + CSA.width + 1) &&
-   (!fl8 || fl8.overSold || fl8.balancePct < run2('DECK_CONFIG.THRESHOLDS.FLOW_LOSS_PCT') || s8.h.indexOf(run2('fmt(' + fl8.balancePct + ', 0)') + '%') === 0 || s8.h.indexOf(run2('fmt(' + fl8.balance + ', 0)')) === 0),
+   s8.h.length <= 45 && (!fl8 || fl8.gapPct < run2('DECK_CONFIG.THRESHOLDS.FLOW_LOSS_PCT') || (s8.h.indexOf(run2('fmt(' + fl8.gapPct + ', 0)') + '%') === 0 && s8.req.indexOf(run2('fmt(' + fl8.gap + ', 0)') + ' jjg') >= 0)),
   `slide 8 tergambar (alur + kartu tim di dalam area isi); judul "${s8.h}" memakai angka yang sama dengan isi slide`);
 
 // Janjang pulangan: alasan diurai & dikelompokkan; tidak dianalisis bila kolom tidak pernah diisi; total 0 tapi alasan terisi
