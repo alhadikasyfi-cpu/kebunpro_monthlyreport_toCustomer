@@ -12,21 +12,24 @@
  * Tim agronomi bisa menambah/mengubah item di sini tanpa menyentuh kode lain.
  * Field: code, title (judul kartu), action (inti tindakan standar), signals (kapan relevan, untuk Gemini),
  *        topics (id slide terkait), when(d, ctx) -> null | {evidence, priority}
+ *
+ * FOKUS: bukti setiap rekomendasi diambil dari BULAN LAPORAN dibanding BULAN SEBELUMNYA (momSignal, focusKeys).
+ * Bulan yang lebih lama bisa belum rapi pencatatannya, jadi tidak dipakai sebagai dasar rekomendasi.
  */
 
 const RECO_CATALOG = [
   { code: 'R01', title: 'Perketat rotasi panen',
     action: 'Jaga rotasi panen 7–10 hari per ancak agar janjang matang tidak tertinggal di pokok; jadwalkan ancak lewat RKH agar rotasinya bisa dipantau.',
-    signals: 'JJG/ha turun atau fluktuatif; produksi naik-turun tajam antar-bulan.',
+    signals: 'JJG/ha bulan laporan turun dibanding bulan lalu; blok jarang dipanen.',
     topics: ['jjg', 'produksi'],
     when: d => { const P = d.blockProd;
       if (P && P.rotasiRows.length >= 3) return { evidence: `${P.rotasiRows.length} blok berproduktivitas rendah karena jarang dipanen, mis. ${P.rotasiRows.slice(0, 3).map(r => `${r.name} ${r.harvestMonths}/${P.nMonths} bln`).join(', ')}`, priority: 'tinggi' };
-      const g = signals(d.jjgHa); return ['turun', 'fluktuatif'].indexOf(g.trend) >= 0
-      ? { evidence: `JJG/ha ${g.trend} (CV ${fmt(g.cv, 0)}%, bulan terakhir ${g.position})`, priority: 'tinggi' } : null; } },
+      const g = momSignal(d, d.jjgHa); return g.trend === 'turun'
+      ? { evidence: `JJG/ha ${g.text} (${fmt(g.cur, 1)} vs ${fmt(g.prev, 1)})`, priority: 'tinggi' } : null; } },
 
   { code: 'R02', title: 'Tegakkan kriteria matang panen',
     action: 'Panen hanya janjang matang (brondolan lepas sesuai standar) dan periksa mutu buah di TPH.',
-    signals: 'BJR di bawah acuan umur tanaman, turun, fluktuatif, atau di bawah rata-rata.',
+    signals: 'BJR bulan laporan di bawah acuan umur tanaman atau turun dibanding bulan lalu.',
     topics: ['bjr', 'yield'],
     when: (d, ctx) => {
       const below = (ctx.detected || []).find(x => /acuan umur/.test(x.text));
@@ -38,38 +41,39 @@ const RECO_CATALOG = [
           ? `BJR di bawah standar Marihat pada ${m.length} bulan; terendah ${worst[1]}: ${worst[2]} kg vs ${worst[3]} kg`
           : 'BJR di bawah standar Marihat untuk umur tanamannya', priority: 'tinggi' };
       }
-      const g = signals(d.bjr.length ? d.bjr : d.bjrImplied); return ['turun', 'fluktuatif'].indexOf(g.trend) >= 0 || g.position === 'di bawah rata-rata'
-      ? { evidence: `BJR ${g.trend}, bulan terakhir ${g.position} (${g.vsAvg >= 0 ? '+' : ''}${fmt(g.vsAvg, 0)}%)`, priority: 'tinggi' } : null; } },
+      const g = momSignal(d, d.bjr.length ? d.bjr : d.bjrImplied); return g.trend === 'turun'
+      ? { evidence: `BJR ${g.text} (${fmt(g.cur, 1)} vs ${fmt(g.prev, 1)} kg)`, priority: 'tinggi' } : null; } },
 
   { code: 'R03', title: 'Kutip brondolan sampai bersih',
     action: 'Wajibkan pengutipan brondolan di piringan dan TPH; brondolan tertinggal langsung mengurangi tonase.',
-    signals: 'Yield turun sementara JJG/ha relatif stabil; BJR rendah.',
+    signals: 'Yield bulan laporan turun dibanding bulan lalu sementara JJG/ha relatif stabil; BJR rendah.',
     topics: ['yield', 'bjr'],
-    when: d => { const y = signals(d.yield), j = signals(d.jjgHa); return y.trend === 'turun' && ['stabil', 'naik'].indexOf(j.trend) >= 0
-      ? { evidence: `yield ${y.trend} padahal JJG/ha ${j.trend}`, priority: 'sedang' } : null; } },
+    when: d => { const y = momSignal(d, d.yield), j = momSignal(d, d.jjgHa); return y.trend === 'turun' && ['stabil', 'naik'].indexOf(j.trend) >= 0
+      ? { evidence: `yield ${y.text} padahal JJG/ha ${j.trend}`, priority: 'sedang' } : null; } },
 
   { code: 'R04', title: 'Evaluasi program pemupukan',
     action: 'Tinjau dosis, jenis, dan waktu aplikasi pupuk per blok; aplikasikan saat tanah lembap dan sesuai rekomendasi analisis daun/tanah.',
-    signals: 'Produktivitas jauh di bawah standar Marihat untuk umurnya; yield turun/fluktuatif; porsi biaya pupuk besar tanpa kenaikan yield.',
+    signals: 'Produktivitas bulan laporan jauh di bawah standar Marihat untuk umurnya; yield turun dibanding bulan lalu; pemupukan lama tidak tercatat.',
     topics: ['yield', 'upkeep', 'umur'],
-    when: d => { const y = signals(d.yield); const fert = upkeepItems(d).find(x => /fert|pupuk|pemupukan/i.test(x.name));
+    when: d => { const y = momSignal(d, d.yield); const fert = upkeepItems(d).find(x => /fert|pupuk|pemupukan/i.test(x.name));
       const M = d.marihat, UF = d.upkeepAnalysis && d.upkeepAnalysis.fert;
       // Catatan upkeep per bulan: tidak ada / sudah lama tidak ada pemupukan
       if (UF && UF.of >= 6 && (UF.months === 0 || UF.monthsSince >= 6)) return { evidence: UF.months === 0
         ? `tidak ada biaya pemupukan dalam ${UF.of} bulan catatan upkeep` : `pemupukan terakhir ${monthLong(UF.last)}, ${UF.monthsSince} bulan sebelum bulan laporan (acuan 2–3 kali/tahun)`,
         priority: M && M.reliable && M.achTon < 0.7 ? 'tinggi' : 'sedang' };
       if (M && M.reliable && M.achTon < 0.7) return { evidence: `produktivitas ${monthLong(M.month)} ${fmt(M.realTonHa, 2)} t/ha, baru ${fmtPct(M.achTon * 100, 0)} dari standar Marihat ${M.cls} per bulan (${fmt(M.potMon.ton, 2)})${fert ? `; biaya pupuk ${fmtPct(fert.pct, 0)} upkeep` : ''}`, priority: M.achTon < 0.5 ? 'tinggi' : 'sedang' };
-      return ['turun', 'fluktuatif'].indexOf(y.trend) >= 0
-        ? { evidence: `yield ${y.trend}${fert ? `; biaya pupuk ${fmtRp(fert.value)} (${fmtPct(fert.pct, 0)} upkeep)` : ''}`, priority: 'sedang' } : null; } },
+      return y.trend === 'turun'
+        ? { evidence: `yield ${y.text}${fert ? `; biaya pupuk ${fmtRp(fert.value)} (${fmtPct(fert.pct, 0)} upkeep)` : ''}`, priority: 'sedang' } : null; } },
 
   { code: 'R05', title: 'Rawat piringan, pasar pikul, dan gawangan',
     action: 'Kendalikan gulma di piringan dan pasar pikul agar panen dan pengutipan brondolan lancar.',
     signals: 'Biaya pemeliharaan (slashing/weeding) kecil atau tidak tercatat; produktivitas pemanen rendah.',
     topics: ['upkeep', 'mandorpanen'],
-    when: d => { const U = d.upkeepAnalysis; if (!U || U.months.length < 6) return null;
-      const tot = U.totalSeries.reduce((a, x) => a + (x.value || 0), 0), g = U.catSeries.find(c => c.key === 'gulma');   // tanpa bulan tidak wajar
-      const gs = g ? g.series.reduce((a, x) => a + (x.value || 0), 0) : 0;
-      return tot && gs / tot < 0.05 ? { evidence: `pengendalian gulma hanya ${fmt(gs / tot * 100, 0)}% biaya perawatan ${U.months.length} bulan (${fmtRp(gs)})`, priority: 'sedang' } : null; } },
+    // bulan laporan & bulan lalu saja (tanpa bulan tidak wajar); keduanya harus ada catatan upkeep
+    when: d => { const U = d.upkeepAnalysis; if (!U || !U.cur || !U.prev || U.curAbsurd || U.prevAbsurd) return null;
+      const tot = focusSeries(d, U.totalSeries).reduce((a, x) => a + (x.value || 0), 0), g = U.catSeries.find(c => c.key === 'gulma');
+      const gs = g ? focusSeries(d, g.series).reduce((a, x) => a + (x.value || 0), 0) : 0;
+      return tot && gs / tot < 0.05 ? { evidence: `pengendalian gulma hanya ${fmt(gs / tot * 100, 0)}% biaya perawatan ${monthShort(U.prev.p)}–${monthShort(U.cur.p)} (${fmtRp(gs)})`, priority: 'sedang' } : null; } },
 
   { code: 'R06', title: 'Perkuat pengendalian hama dan penyakit',
     action: 'Lakukan sensus hama (ulat api, tikus) dan deteksi dini Ganoderma; tindak sesuai ambang ekonomi.',
@@ -115,30 +119,30 @@ const RECO_CATALOG = [
 
   { code: 'R11', title: 'Kendalikan dan jadwalkan pengeluaran',
     action: 'Setujui pengeluaran besar lebih dulu dan tempatkan di bulan dengan pendapatan tinggi.',
-    signals: 'Margin per ha negatif atau menurun; biaya per ha melonjak di bulan tertentu.',
+    signals: 'Margin per ha bulan laporan/bulan lalu negatif atau turun dibanding bulan lalu.',
     topics: ['margin', 'biayaha'],
-    when: d => { const m = seriesStats(d.margin), g = signals(d.margin);
+    when: d => { const m = seriesStats(d.margin), g = momSignal(d, d.margin);
       if (!m) return null;
-      // Bulan rugi yang ruginya hilang bila lonjakan biaya (kemungkinan salah input) disisihkan -> bukan rugi nyata (lihat R25)
-      const neg = m.negatives.filter(x => !lossFromUpkeepSpike(d, x.p));
+      // Hanya bulan laporan & bulan lalu. Rugi yang hilang bila lonjakan biaya (kemungkinan salah input) disisihkan -> bukan rugi nyata (R25)
+      const neg = m.negatives.filter(x => inFocus(d, x.p) && !lossFromUpkeepSpike(d, x.p));
       return neg.length || g.trend === 'turun'
-        ? { evidence: neg.length ? `margin negatif pada ${neg.map(x => monthLong(x.p)).join(', ')}` : 'margin per ha menurun', priority: neg.length ? 'tinggi' : 'sedang' } : null; } },
+        ? { evidence: neg.length ? `margin negatif pada ${neg.map(x => monthLong(x.p)).join(', ')}` : `margin per ha ${g.text}`, priority: neg.length ? 'tinggi' : 'sedang' } : null; } },
 
   { code: 'R12', title: 'Optimalkan harga jual TBS',
     action: 'Bandingkan harga dengan penetapan dinas/PKS lain, jaga mutu TBS agar potongan grading kecil, pertimbangkan kontrak.',
-    signals: 'Harga jual bulan terakhir di bawah rata-rata atau fluktuatif; pendapatan per kg tertinggal.',
+    signals: 'Harga jual bulan laporan turun dibanding bulan lalu.',
     topics: ['biayakg'],
-    when: d => { const g = signals(d.hargaJual.length ? d.hargaJual : d.revKg); return g.position === 'di bawah rata-rata'
-      ? { evidence: `harga jual bulan terakhir ${g.position} (${fmt(g.vsAvg, 0)}%)`, priority: 'sedang' } : null; } },
+    when: d => { const g = momSignal(d, d.hargaJual.length ? d.hargaJual : d.revKg); return g.trend === 'turun'
+      ? { evidence: `harga jual ${g.text} (Rp${fmt(g.cur, 0)} vs Rp${fmt(g.prev, 0)}/kg)`, priority: 'sedang' } : null; } },
 
   { code: 'R13', title: 'Kendalikan biaya pekerja per kg',
     action: 'Tinjau tarif, output per hari kerja, dan komposisi biaya panen/muat/perawatan agar biaya pekerja tetap sebanding dengan harga jual.',
-    signals: 'Porsi biaya pekerja terhadap harga jual naik; biaya per kg melonjak di bulan tertentu.',
+    signals: 'Porsi biaya pekerja terhadap harga jual bulan laporan naik dibanding bulan lalu.',
     topics: ['efisiensi', 'biayakg'],
     // hanya bila bulan laporan memang di atas bulan lalu / biasanya (tren naik tetapi bulan laporan turun = kontradiktif)
-    when: d => { const g = signals(d.upahRatio), s = seriesStats(d.upahRatio);
-      if (g.trend !== 'naik' || !s || (s.prev && s.last.value < s.prev.value) || s.last.value < s.avg) return null;
-      return { evidence: `porsi upah terhadap harga jual ${monthShort(s.last.p)} ${fmt(s.last.value, 0)}% (rata-rata ${fmt(s.avg, 0)}%), cenderung naik`, priority: 'sedang' }; } },
+    when: d => { const g = momSignal(d, d.upahRatio);
+      if (g.trend !== 'naik') return null;
+      return { evidence: `porsi upah terhadap harga jual ${monthShort(g.p)} ${fmt(g.cur, 0)}% (${monthShort(g.q)} ${fmt(g.prev, 0)}%)`, priority: 'sedang' }; } },
 
   { code: 'R14', title: 'Lengkapi dan rapikan pencatatan data',
     action: 'Lengkapi data yang kosong dan samakan sumber angka antar-tabel; tetapkan admin yang menginput data setiap hari, bukan menumpuk di akhir bulan.',
@@ -175,8 +179,8 @@ const RECO_CATALOG = [
     signals: 'Janjang dimuat/terjual lebih besar dari janjang dipanen; jjg dipanen berbeda dengan total janjang di tabel produksi.',
     topics: ['alurjjg', 'anomali'],
     when: d => { const F = d.flow; if (!F) return null;
-      if (F.overSold) return { evidence: `janjang terjual ${fmt(F.overSoldPct, 1)}% lebih banyak dari janjang dipanen; input panen belum lengkap`, priority: 'tinggi' };
-      const ex = F.steps.find(x => x.excess);
+      // bulan laporan saja (terjual > dipanen di satu bulan umumnya restan bulan lalu, wajar)
+      const ex = F.cur && F.cur.steps.find(x => x.excess);
       if (ex) return { evidence: `janjang ${ex.to.toLowerCase()} melebihi ${ex.from.toLowerCase()} ${fmt(-ex.gap, 0)} jjg (${fmt(-ex.pct, 1)}%)`, priority: 'sedang' };
       return F.panenVsTotal > 2 ? { evidence: `jjg dipanen berbeda ${fmt(F.panenVsTotal, 0)}% dari total janjang tabel produksi`, priority: 'sedang' } : null; } },
 
@@ -184,8 +188,11 @@ const RECO_CATALOG = [
     action: 'Input berat dari tiket timbang PKS/agen untuk setiap trip di hari yang sama; admin mengecek tiap minggu trip yang belum ada data penjualannya.',
     signals: 'Ada janjang yang sudah keluar kebun tetapi data penjualannya (berat) belum diinput dalam porsi berarti.',
     topics: ['tanpaberat', 'bjr'],
-    when: d => { const N = d.noWeight; return N && N.share > DECK_CONFIG.THRESHOLDS.NOWEIGHT_PCT
-      ? { evidence: `data penjualan ${fmt(N.share, 0)}% janjang belum diinput (${fmt(N.nwSum, 0)} jjg${N.rpSum ? ` ≈ ${fmtRp(N.rpSum)}` : ''})`, priority: N.share > 20 ? 'tinggi' : 'sedang' } : null; } },
+    // bulan laporan saja, dibanding bulan lalu
+    when: d => { const N = d.noWeight; if (!N || !d.reportP) return null;
+      const c = N.monthly.find(x => mkey(x.p) === mkey(d.reportP)), v = N.monthly.find(x => mkey(x.p) === mkey(prevMonthOf(d.reportP)));
+      return c && c.share !== null && c.share > DECK_CONFIG.THRESHOLDS.NOWEIGHT_PCT
+      ? { evidence: `${monthShort(c.p)}: data penjualan ${fmt(c.share, 0)}% janjang belum diinput (${fmt(c.nw, 0)} jjg${c.rp ? ` ≈ ${fmtRp(c.rp)}` : ''})${v && v.share !== null ? `; ${monthShort(v.p)} ${fmt(v.share, 0)}%` : ''}`, priority: c.share > 20 ? 'tinggi' : 'sedang' } : null; } },
 
   { code: 'R21', title: 'Input penjualan per blok di aplikasi',
     action: 'Catat blok asal pada setiap trip penjualan di aplikasi, sehingga hasil dan pendapatan setiap blok terbaca; admin mengecek tiap minggu blok yang dipanen tetapi penjualannya belum tercatat.',
@@ -226,9 +233,10 @@ const RECO_CATALOG = [
     signals: 'Biaya satu pekerjaan atau total upkeep satu bulan berlipat dari biasanya; total upkeep berbeda antar-tabel.',
     topics: ['upkeepakt', 'upkeep'],
     when: d => { const U = d.upkeepAnalysis; if (!U) return null;
-      const s = U.spikes[0], ms = U.monthSpikes[0], x = U.crossMismatch[0];
+      // hanya bulan laporan & bulan lalu (lonjakan bulan lama tidak dijadikan rekomendasi)
+      const foc = v => inFocus(d, v.p), s = U.spikes.filter(foc)[0], ms = U.monthSpikes.filter(foc)[0], x = U.crossMismatch.filter(foc)[0];
       const inRep = s && U.cur && mkey(s.p) === mkey(U.cur.p);
-      if (s) return { evidence: `${s.name} ${monthLong(s.p)} ${fmtRp(s.cost)}, ${s.ratio > 100 ? 'lebih dari 100×' : `${fmt(s.ratio, 0)}×`} median bulan lain (${fmtRp(s.median)})${U.spikes.length > 1 ? `; ${U.spikes.length - 1} lonjakan lain` : ''}`, priority: inRep || s.cost > 1e8 ? 'tinggi' : 'sedang' };
+      if (s) return { evidence: `${s.name} ${monthLong(s.p)} ${fmtRp(s.cost)}, ${s.ratio > 100 ? 'lebih dari 100×' : `${fmt(s.ratio, 0)}×`} median bulan lain (${fmtRp(s.median)})${U.spikes.filter(foc).length > 1 ? `; ${U.spikes.filter(foc).length - 1} lonjakan lain` : ''}`, priority: inRep || s.cost > 1e8 ? 'tinggi' : 'sedang' };
       if (ms) return { evidence: `total upkeep ${monthLong(ms.p)} ${fmtRp(ms.total)}${ms.perHa ? ` (${fmtRp(ms.perHa)}/ha)` : ''}`, priority: 'tinggi' };
       if (x) return { evidence: `total upkeep ${monthShort(x.p)} ${fmtRp(x.upkeep)} vs biaya perawatan di tabel biaya ${fmtRp(x.biaya)}`, priority: 'sedang' };
       return null; } },
@@ -262,10 +270,10 @@ const RECO_CATALOG = [
 
   { code: 'R17', title: 'Pertahankan praktik yang sudah baik',
     action: 'Dokumentasikan praktik panen dan perawatan yang membuat kinerja naik agar tetap dijalankan.',
-    signals: 'Yield atau produksi naik dan stabil; margin positif.',
+    signals: 'Yield bulan laporan naik dibanding bulan lalu; margin positif.',
     topics: ['yield', 'produksi', 'margin'],
     // tidak dipakai bila hasil masih jauh di bawah standar (kontradiktif dengan temuan lain)
-    when: d => { const g = signals(d.yield); if (d.marihat && d.marihat.achTon < 0.7) return null; return g.trend === 'naik' ? { evidence: `yield ${g.trend} (bulan terakhir ${g.position})`, priority: 'sedang' } : null; } }
+    when: d => { const g = momSignal(d, d.yield); if (d.marihat && d.marihat.achTon < 0.7) return null; return g.trend === 'naik' ? { evidence: `yield ${g.text}`, priority: 'sedang' } : null; } }
 ];
 
 const RECO_CODES = RECO_CATALOG.map(r => r.code).concat(['LAINNYA']);

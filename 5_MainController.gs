@@ -1207,7 +1207,9 @@ function buildTopics(d) {
  */
 function detectAnomalies(topics, data) {
   const out = [];
-  const push = (t, text) => { if (out.length < 80 && !out.some(o => o.text === text)) out.push({ page: t ? t.page : null, slide: t ? t.title : '-', text }); };
+  // Temuan hanya bulan laporan & bulan sebelumnya: baris yang hanya menyebut bulan lebih lama tidak dijadikan temuan
+  const old = l => typeof isOldMonthFinding === 'function' && isOldMonthFinding(data, l);
+  const push = (t, text) => { if (out.length < 80 && !old(text) && !out.some(o => o.text === text)) out.push({ page: t ? t.page : null, slide: t ? t.title : '-', text }); };
   topics.forEach(t => {
     String(t.facts || '').split('\n').forEach(l => {
       if (/ANOMALI|PERLU DICEK|TIDAK KONSISTEN|NEGATIF/.test(l)) push(t, l.replace(/^[-\s]+/, ''));
@@ -1228,8 +1230,9 @@ function detectAnomalies(topics, data) {
   // Panen vs muat per bulan (risiko restan)
   const mp = data.mandorPanen, mm = data.mandorMuat;
   if (mp && mm && !data.flow) {
+    const lastTwo = mp.periods.map((p, i) => (p.partial ? null : i)).filter(i => i !== null).slice(-2);   // bulan laporan & bulan lalu saja
     mp.periods.forEach((p, i) => {
-      if (p.partial) return;
+      if (p.partial || lastTwo.indexOf(i) < 0) return;
       const j = mm.periods.findIndex(q => q.label === p.label);
       if (j < 0) return;
       const tp = mp.rows.reduce((s, r) => s + ((r.vals[i] && r.vals[i].total) || 0), 0);

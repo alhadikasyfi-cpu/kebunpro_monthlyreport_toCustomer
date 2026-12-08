@@ -56,6 +56,52 @@ function monthShort(p) { return p ? `${BULAN_PENDEK[p.m]} ${String(p.y).slice(2)
 function monthLong(p) { return p ? `${BULAN_PANJANG[p.m]} ${p.y}` : ''; }
 function mkey(p) { return `${p.y}-${p.m}`; }
 
+/*
+ * FOKUS ANALISIS: temuan dan rekomendasi hanya untuk BULAN LAPORAN dibanding BULAN SEBELUMNYA.
+ * Bulan yang lebih lama bisa belum rapi pencatatannya, jadi hanya menjadi konteks grafik, bukan temuan/rekomendasi.
+ */
+function focusKeys(d) {
+  const p = d && d.reportP;
+  return p ? [mkey(p), mkey({ y: p.m === 0 ? p.y - 1 : p.y, m: (p.m + 11) % 12 })] : [];
+}
+function inFocus(d, p) { const k = focusKeys(d); return !!p && (!k.length || k.indexOf(mkey(p)) >= 0); }   // tanpa bulan laporan: semua bulan
+/** Seri yang dipotong ke bulan laporan & bulan sebelumnya (tanpa bulan laporan: seri utuh). */
+function focusSeries(d, s) { const k = focusKeys(d); return k.length ? (s || []).filter(x => k.indexOf(mkey(x.p)) >= 0) : (s || []); }
+/** Bulan yang disebut di teks: "Mei 2026", "Des 25", "Feb/Jul/Okt 26" -> [{y, m}]. */
+function monthsInText(s) {
+  const out = [], txt = String(s || '');
+  txt.replace(new RegExp(`\\b(${BULAN_PANJANG.join('|')}) (\\d{4})\\b`, 'g'), (_, n, y) => { out.push({ y: Number(y), m: BULAN_PANJANG.indexOf(n) }); return _; });
+  const sh = BULAN_PENDEK.join('|');
+  txt.replace(new RegExp(`\\b((?:${sh})(?:/(?:${sh}))*) (\\d{2})\\b(?![\\d.,])`, 'g'), (_, ns, y) => {
+    ns.split('/').forEach(n => out.push({ y: 2000 + Number(y), m: BULAN_PENDEK.indexOf(n) })); return _; });
+  return out;
+}
+const FINDING_TAG = /ANOMALI|PERLU DICEK|TIDAK KONSISTEN|NEGATIF/;
+/** Baris temuan (bertanda) yang hanya menyebut bulan di luar bulan laporan & bulan sebelumnya. */
+function isOldMonthFinding(d, line) {
+  if (!FINDING_TAG.test(line) || !focusKeys(d).length) return false;
+  const ms = monthsInText(line);
+  return ms.length > 0 && !ms.some(p => inFocus(d, p));
+}
+/** Teks fakta: temuan bulan lama diturunkan menjadi konteks agar tidak dijadikan temuan/rekomendasi. */
+function focusFacts(d, text) {
+  return String(text || '').split('\n').map(l => !isOldMonthFinding(d, l) ? l
+    : '- Konteks bulan lama (BUKAN temuan; jangan dijadikan temuan atau rekomendasi): ' +
+      l.replace(/^[-\s]+/, '').replace(/(ANOMALI DATA|ANOMALI|PERLU DICEK|TIDAK KONSISTEN)(\s*\([^)]*\))?:\s*/g, '').replace(/NEGATIF/g, 'negatif')).join('\n');
+}
+/** Bulan laporan vs bulan sebelumnya: {trend: naik|turun|stabil|data kurang, pct, cur, prev, p, q}. */
+function momSignal(d, series, lim) {
+  lim = lim === undefined ? DECK_CONFIG.THRESHOLDS.VS_AVG_PCT : lim;
+  const p = d && d.reportP;
+  if (!p) return { trend: 'data kurang' };
+  const q = { y: p.m === 0 ? p.y - 1 : p.y, m: (p.m + 11) % 12 };
+  const c = valAt(series || [], p), v = valAt(series || [], q);
+  if (c === null || c === undefined || v === null || v === undefined || !v) return { trend: 'data kurang', cur: c, prev: v, p, q };
+  const pct = (c - v) / Math.abs(v) * 100;
+  return { trend: pct >= lim ? 'naik' : pct <= -lim ? 'turun' : 'stabil', pct, cur: c, prev: v, p, q,
+           text: `${monthShort(p)} ${pct >= 0 ? 'naik' : 'turun'} ${fmt(Math.abs(pct), 0)}% vs ${monthShort(q)}` };
+}
+
 /** Format angka gaya deck: titik desimal, koma ribuan (sama seperti data sumber). */
 /**
  * Format angka Indonesia (design system CBR): titik untuk ribuan, koma untuk desimal (1.842 · 4,21 · 8,2%).
@@ -324,8 +370,9 @@ function getSheetData(sheet) {
   [['yield', 'yield'], ['jjgHa', 'JJG/ha'], ['luasPanen', 'luas panen'], ['hargaJual', 'harga jual/kg'], ['totalJjg', 'total janjang'],
    ['tonase', 'tonase'], ['bjr', 'BJR'], ['revKg', 'pendapatan/kg'], ['revHa', 'pendapatan/ha'], ['revenueIdr', 'pendapatan']].forEach(([k, name]) => {
     const months = [];
-    d[k] = d[k].map(x => { if (x.value === 0) { months.push(monthShort(x.p)); return { p: x.p, label: x.label, value: null }; } return x; });
-    if (months.length) d.zeroFixes.push(`${name} tercatat 0 pada ${months.join(', ')} (dianggap belum diinput)`);
+    d[k] = d[k].map(x => { if (x.value === 0) { months.push(x.p); return { p: x.p, label: x.label, value: null }; } return x; });
+    // bulan ditulis saat fakta disusun: hanya bulan laporan & bulan sebelumnya (bulan laporan belum diketahui di sini)
+    if (months.length) d.zeroFixes.push({ name, ps: months, text: ms => `${name} tercatat 0 pada ${ms.map(monthShort).join(', ')} (dianggap belum diinput)` });
   });
 
   // BJR di atas batas wajar (mis. 40 kg dari 155 janjang ditimbang) tidak dipakai untuk menilai tonase/rupiah
@@ -370,6 +417,7 @@ function getSheetData(sheet) {
   const lastP = [d.flowPanen, d.totalJjg, d.tonase, d.saleJjg, d.flowSold].map(lastOf).filter(Boolean).map(x => x.p)
     .sort((a, b) => (b.y * 12 + b.m) - (a.y * 12 + a.m))[0];
   d.reportP = lastP || null;
+  FOCUS_P = d.reportP;   // fokus temuan: bulan laporan & bulan sebelumnya (describeSeries)
   if (!d.reportP && ![d.yield, d.luasPanen, d.revenueIdr, d.costTotal].some(s => (s || []).some(x => x.value !== null))) {
     throw new Error(`Sheet "${d.sheetName || sheet.getName()}" tidak berisi tabel bulanan customer (kolom year_month, total_janjang, dst.). ` +
       'Buka sheet customer yang akan dibuat laporannya, lalu jalankan menu lagi.');
@@ -443,7 +491,7 @@ function getSheetData(sheet) {
   if (DECK_CONFIG.TONASE_BASIS === 'terjual' && soldDen.length) {
     const msAll = d.produksi.filter(x => x.value !== null && valAt(soldDen, x.p));
     const ms = bjrBaseMonths(d, soldDen);
-    if (ms.length < msAll.length) d.zeroFixes.push(`BJR dihitung dari ${ms.length} dari ${msAll.length} bulan (${ms.map(x => x.label).join(', ')}); bulan lain janjang berberatnya terlalu sedikit dibanding janjang dipanen atau BJR bulanannya tidak wajar`);
+    if (ms.length < msAll.length) (d.calcNotes = d.calcNotes || []).push(`BJR dihitung dari ${ms.length} dari ${msAll.length} bulan (${ms.map(x => x.label).join(', ')}); bulan lain janjang berberatnya terlalu sedikit dibanding janjang dipanen atau BJR bulanannya tidak wajar`);
     d.bjrMonths = ms.map(x => x.label);
     const tS = ms.reduce((a, x) => a + x.value, 0), jS = ms.reduce((a, x) => a + valAt(soldDen, x.p), 0);
     if (jS) d.bjrSoldCum = (tS * 1000) / jS;
@@ -769,10 +817,13 @@ function describeSeries(name, unit, series, f) {
   lines.push(describeSignal(series));
   if (st.allZero) lines.push(`- ANOMALI: ${name} tercatat NOL di seluruh periode (kemungkinan kendala input data)`);
   else if (st.constant) lines.push(`- catatan: nilai sama setiap bulan (${f(st.first.value)}${u})`);
-  if (st.negatives.length) lines.push(`- bulan bernilai NEGATIF: ${st.negatives.map(o => `${monthLong(o.p)} (${f(o.value)}${u})`).join(', ')}`);
-  if (st.missing.length) lines.push(`- ANOMALI: ${name} kosong pada ${st.missing.join(', ')}`);
-  if (st.outliers.length && !st.allZero) {
-    lines.push(`- PERLU DICEK: ${name} menyimpang jauh dari rata-rata pada ${st.outliers.map(o => `${monthLong(o.p)} (${f(o.value)}${u})`).join(', ')}`);
+  // Temuan hanya bulan laporan & bulan sebelumnya (bulan lama bisa belum rapi pencatatannya)
+  const negs = st.negatives.filter(o => focusOkP(o.p)), outs = st.outliers.filter(o => focusOkP(o.p));
+  const miss = series.filter(s => s.value === null && focusOkP(s.p)).map(s => monthLong(s.p));
+  if (negs.length) lines.push(`- bulan bernilai NEGATIF: ${negs.map(o => `${monthLong(o.p)} (${f(o.value)}${u})`).join(', ')}`);
+  if (miss.length) lines.push(`- ANOMALI: ${name} kosong pada ${miss.join(', ')}`);
+  if (outs.length && !st.allZero) {
+    lines.push(`- PERLU DICEK: ${name} menyimpang jauh dari rata-rata pada ${outs.map(o => `${monthLong(o.p)} (${f(o.value)}${u})`).join(', ')}`);
   }
   return lines.join('\n');
 }
@@ -799,6 +850,9 @@ const STATUS_OPTIONS = ['baik', 'perlu perhatian', 'kritis', 'data belum cukup']
 
 /** Kunci bulan awal yang belum penuh (diisi getSheetData); dikecualikan dari perhitungan tren. */
 var RAMP_KEY = null;
+/** Bulan laporan kebun yang sedang diproses: temuan di describeSeries hanya untuk bulan ini & bulan sebelumnya. */
+var FOCUS_P = null;
+function focusOkP(p) { return !FOCUS_P || inFocus({ reportP: FOCUS_P }, p); }
 
 function signals(series) {
   const T = DECK_CONFIG.THRESHOLDS;
@@ -842,8 +896,10 @@ function signalSentence(name, unit, series, f) {
   if (st.constant || st.max.value === st.min.value) return `${name} tetap ${f(st.first.value)}${u} di seluruh periode ${monthLong(series[0].p)}–${monthLong(series[series.length - 1].p)}.`;
   let t = `${name} ${TREND_PHRASE[g.trend]} selama periode ini, tertinggi ${f(st.max.value)}${u} pada ${monthLong(st.max.p)} dan terendah ${f(st.min.value)}${u} pada ${monthLong(st.min.p)}.`;
   if (g.position !== 'data kurang') t += ` ${monthLong(st.last.p)} tercatat ${f(st.last.value)}${u}, ${g.position}.`;
-  if (st.negatives.length) t += ` Nilai negatif terjadi pada ${st.negatives.map(o => monthLong(o.p)).join(', ')}.`;
-  if (st.missing.length) t += ` Data ${st.missing.join(', ')} belum tercatat.`;
+  // catatan nilai negatif / belum tercatat hanya untuk bulan laporan & bulan sebelumnya
+  const negs = st.negatives.filter(o => focusOkP(o.p)), miss = series.filter(x => x.value === null && focusOkP(x.p)).map(x => monthLong(x.p));
+  if (negs.length) t += ` Nilai negatif terjadi pada ${negs.map(o => monthLong(o.p)).join(', ')}.`;
+  if (miss.length) t += ` Data ${miss.join(', ')} belum tercatat.`;
   return t;
 }
 
@@ -891,12 +947,12 @@ function describeBjrAcuan(d) {
   A.forEach(a => {
     const v = valAt(src, a.p);
     if (v === null) return;
-    if (v < a.min * (1 - DECK_CONFIG.THRESHOLDS.BJR_BELOW_ACUAN)) below.push(`${monthLong(a.p)} (${fmt(v, 2)} kg vs standar Marihat ${fmt(a.min, 1)} kg)`);
+    if (v < a.min * (1 - DECK_CONFIG.THRESHOLDS.BJR_BELOW_ACUAN) && (!focusKeys(d).length || inFocus(d, a.p))) below.push(`${monthLong(a.p)} (${fmt(v, 2)} kg vs standar Marihat ${fmt(a.min, 1)} kg)`);
     else inside.push(a.label);
   });
   const L = [`BJR standar Marihat (${d.landClass}) sesuai umur blok yang dipanen, ditimbang luas: ${A.map(a => `${a.label} ${fmt(a.min, 1)} kg`).join(', ')}.`];
   if (below.length) L.push(`PERLU DICEK: BJR di bawah standar Marihat untuk acuan umur tanaman pada ${below.join('; ')}. Kemungkinan panen buah belum matang, brondolan tidak terkutip, bibit tidak unggul, atau pencatatan janjang/tonase keliru.`);
-  else L.push('BJR berada pada atau di atas standar Marihat untuk umur tanamannya pada semua bulan.');
+  else L.push(`BJR berada pada atau di atas standar Marihat untuk umur tanamannya pada ${focusKeys(d).length ? 'bulan laporan dan bulan sebelumnya' : 'semua bulan'}.`);
   return L.join('\n');
 }
 
@@ -912,15 +968,21 @@ function describeDataPatterns(d) {
     let run = 1;
     for (let i = 1; i <= s.length; i++) {
       if (i < s.length && s[i].value !== null && s[i].value === s[i - 1].value) { run++; continue; }
-      if (run >= T.REPEAT_SAME_MIN && run < s.length) L.push(`PERLU DICEK: ${name} persis sama (${fmt(s[i - 1].value, 2)}) selama ${run} bulan berturut-turut (${monthShort(s[i - run].p)}–${monthShort(s[i - 1].p)}); pastikan bukan isian tetap.`);
+      // hanya bila deretan angka sama itu sampai ke bulan laporan (deretan yang sudah berakhir = bulan lama)
+      if (run >= T.REPEAT_SAME_MIN && run < s.length && (!d.reportP || mkey(s[i - 1].p) === mkey(d.reportP))) L.push(`PERLU DICEK: ${name} persis sama (${fmt(s[i - 1].value, 2)}) selama ${run} bulan berturut-turut (${monthShort(s[i - run].p)}–${monthShort(s[i - 1].p)}); pastikan bukan isian tetap.`);
       run = 1;
     }
   });
-  (d.zeroFixes || []).forEach(z => L.push(`PERLU DICEK: ${z}.`));
+  (d.zeroFixes || []).forEach(z => {
+    if (typeof z === 'string') return L.push(`PERLU DICEK: ${z}.`);
+    const ps = z.ps.filter(p => inFocus(d, p));   // bulan lama tidak dijadikan temuan
+    if (ps.length) L.push(`PERLU DICEK: ${z.text(ps)}.`);
+  });
+  (d.calcNotes || []).forEach(z => L.push(`Catatan perhitungan (bukan temuan): ${z}.`));
   // Bulan yang ada panennya tetapi tidak ada penjualan sama sekali
   const soldTot = p => (valAt(d.saleJjg, p) || 0) + (valAt(d.noWeightJjg, p) || 0);
   if (d.saleJjg.length) {
-    const noSale = d.totalJjg.filter(x => x.value > 0 && soldTot(x.p) === 0);
+    const noSale = d.totalJjg.filter(x => x.value > 0 && soldTot(x.p) === 0 && inFocus(d, x.p));   // bulan laporan & bulan lalu saja
     if (noSale.length) L.push(`PERLU DICEK: ${noSale.map(x => `${monthLong(x.p)} dipanen ${fmt(x.value, 0)} janjang tetapi tidak ada janjang terjual tercatat`).join('; ')}; cek apakah penjualan bulan itu belum diinput.`);
   }
   const price = d.hargaJual.length ? d.hargaJual : d.revKg;
@@ -1147,9 +1209,9 @@ function valAt(series, p) {
 }
 
 /** Rata-rata selisih relatif antara dua seri (%). */
-function meanRelDiff(a, b) {
+function meanRelDiff(a, b, minN) {
   const { xs, ys } = pairValues(a, b);
-  if (xs.length < 3) return null;
+  if (xs.length < (minN || 3)) return null;
   // selisih karena pembulatan angka kecil (mis. 0,01 vs 0,014) tidak dihitung sebagai ketidakcocokan
   const tol = (x, y) => Math.abs(x - y) <= 0.006 + 0.005 * Math.abs(y);
   return xs.reduce((s, x, i) => s + (ys[i] && !tol(x, ys[i]) ? Math.abs(x / ys[i] - 1) : 0), 0) / xs.length * 100;
@@ -1162,27 +1224,30 @@ function describeRelations(d) {
   // Konsistensi rumus
   // Format terbaru: yield_jjg_per_ha = janjang TERJUAL ÷ luas panen; format lama: janjang dipanen ÷ luas panen
   const jjgBase = d.saleJjg.some(x => x.value) ? d.saleJjg : d.totalJjg;
-  const jjgCheck = meanRelDiff(d.jjgHa, combine(jjgBase, d.luasPanen, (t, l) => (l ? t / l : null)));
+  // Cek konsistensi hanya di bulan laporan & bulan sebelumnya (bulan lama bisa belum rapi pencatatannya)
+  const fr = (a, b) => (focusKeys(d).length ? meanRelDiff(focusSeries(d, a), focusSeries(d, b), 1) : meanRelDiff(a, b));
+  const fm = focusKeys(d).length ? `${monthShort(prevMonthOf(d.reportP))} & ${monthShort(d.reportP)}` : 'semua bulan';
+  const jjgCheck = fr(d.jjgHa, combine(jjgBase, d.luasPanen, (t, l) => (l ? t / l : null)));
   if (jjgCheck !== null) L.push(jjgCheck <= DECK_CONFIG.THRESHOLDS.CONSISTENCY_PCT.JJG
-    ? `KONSISTEN: JJG/ha = janjang ${jjgBase === d.saleJjg ? 'terjual' : 'dipanen'} ÷ luas panen di semua bulan.`
-    : `TIDAK KONSISTEN (${fmt(jjgCheck, 0)}%): JJG/ha ≠ janjang ${jjgBase === d.saleJjg ? 'terjual' : 'dipanen'} ÷ luas panen.`);
+    ? `KONSISTEN: JJG/ha = janjang ${jjgBase === d.saleJjg ? 'terjual' : 'dipanen'} ÷ luas panen (${fm}).`
+    : `TIDAK KONSISTEN (${fmt(jjgCheck, 0)}%, ${fm}): JJG/ha ≠ janjang ${jjgBase === d.saleJjg ? 'terjual' : 'dipanen'} ÷ luas panen.`);
   if (d.produksiActual) {
-    const yCheck = meanRelDiff(d.yield, combine(d.tonase, d.luasPanen, (t, l) => (l ? t / l : null)));
+    const yCheck = fr(d.yield, combine(d.tonase, d.luasPanen, (t, l) => (l ? t / l : null)));
     if (yCheck !== null) L.push(yCheck <= DECK_CONFIG.THRESHOLDS.CONSISTENCY_PCT.YIELD
-      ? 'KONSISTEN: yield = tonase hasil ÷ luas panen di semua bulan (tonase adalah produksi aktual).'
-      : `TIDAK KONSISTEN (${fmt(yCheck, 0)}%): yield ≠ tonase hasil ÷ luas panen.`);
+      ? `KONSISTEN: yield = tonase hasil ÷ luas panen (${fm}; tonase adalah produksi aktual).`
+      : `TIDAK KONSISTEN (${fmt(yCheck, 0)}%, ${fm}): yield ≠ tonase hasil ÷ luas panen.`);
   }
-  const bjrCheck = meanRelDiff(d.bjr, d.bjrImplied);
+  const bjrCheck = fr(d.bjr, d.bjrImplied);
   if (bjrCheck !== null) L.push(bjrCheck <= DECK_CONFIG.THRESHOLDS.CONSISTENCY_PCT.BJR
-    ? `KONSISTEN: BJR di data sejalan dengan ${d.bjrImpliedLabel} (selisih rata-rata ${fmt(bjrCheck, 1)}%). Yield = JJG/ha × BJR ÷ 1000, jadi naik-turun yield dijelaskan oleh JJG/ha dan BJR.`
-    : `ANOMALI DATA: BJR di data tidak cocok dengan ${d.bjrImpliedLabel} (selisih rata-rata ${fmt(bjrCheck, 0)}%). Gunakan BJR hitungan untuk menjelaskan yield; sumber data BJR perlu diselaraskan.`);
+    ? `KONSISTEN: BJR di data sejalan dengan ${d.bjrImpliedLabel} (${fm}, selisih rata-rata ${fmt(bjrCheck, 1)}%). Yield = JJG/ha × BJR ÷ 1000, jadi naik-turun yield dijelaskan oleh JJG/ha dan BJR.`
+    : `ANOMALI DATA: BJR di data tidak cocok dengan ${d.bjrImpliedLabel} (${fm}, selisih rata-rata ${fmt(bjrCheck, 0)}%). Gunakan BJR hitungan untuk menjelaskan yield; sumber data BJR perlu diselaraskan.`);
   // Bila pendapatan rupiah tercatat, bandingkan langsung dengan tonase × harga (tanpa pembulatan yield per ha)
   const revCheck = d.revenueIdr.some(x => x.value)
-    ? meanRelDiff(d.revenueIdr, combine(d.tonase, price, (t, h) => t * 1000 * h))
-    : meanRelDiff(d.revHa, combine(d.yield, price, (y, h) => y * 1000 * h));
+    ? fr(d.revenueIdr, combine(d.tonase, price, (t, h) => t * 1000 * h))
+    : fr(d.revHa, combine(d.yield, price, (y, h) => y * 1000 * h));
   if (revCheck !== null) L.push(revCheck <= DECK_CONFIG.THRESHOLDS.CONSISTENCY_PCT.REVENUE
     ? 'KONSISTEN: pendapatan/ha = yield × 1000 × harga jual/kg.'
-    : `ANOMALI DATA: pendapatan/ha tidak cocok dengan yield × 1000 × harga jual/kg (selisih rata-rata ${fmt(revCheck, 0)}%); tabel pengeluaran kemungkinan belum diperbarui mengikuti data produksi terbaru.`);
+    : `ANOMALI DATA: pendapatan/ha tidak cocok dengan yield × 1000 × harga jual/kg (${fm}, selisih rata-rata ${fmt(revCheck, 0)}%); tabel pengeluaran kemungkinan belum diperbarui mengikuti data produksi terbaru.`);
 
   [['yield', 'BJR implisit', d.yield, d.bjrImplied], ['yield', 'JJG/ha', d.yield, d.jjgHa],
    ['yield', 'umur rata-rata blok dipanen', d.yield, d.ageMonthly], ['luas panen', 'total janjang', d.luasPanen, d.totalJjg],
@@ -1200,8 +1265,9 @@ function describeRelations(d) {
     L.push('Bulan terendah per metrik: ' + peaks.map(p => `${p.n}=${p.min}`).join(', ') + '.');
   }
   const m = seriesStats(d.margin);
-  if (m && m.negatives.length) {
-    L.push(`Margin/ha NEGATIF pada: ${m.negatives.map(x =>
+  const mNeg = m ? m.negatives.filter(x => !focusKeys(d).length || inFocus(d, x.p)) : [];   // hanya bulan laporan & bulan lalu
+  if (mNeg.length) {
+    L.push(`Margin/ha NEGATIF pada: ${mNeg.map(x =>
       `${monthLong(x.p)} (pendapatan ${fmtRp(valAt(d.revHa, x.p))}, biaya ${fmtRp(valAt(d.costHa, x.p))})`).join(', ')}.`);
   }
   const u = seriesStats(d.upahKg);
@@ -1219,7 +1285,7 @@ function describeRelations(d) {
   if (d.profit && d.profit.some(x => x.value !== null)) {
     const pS = seriesStats(d.profit);
     L.push(`LABA KOTOR SEBELUM BIAYA MATERIAL (pendapatan tercatat − biaya pekerja: perawatan, panen, muat; belum termasuk pupuk, pestisida, bahan): rata-rata ${fmtRp(pS.avg)} per bulan; terendah ${fmtRp(pS.min.value)} pada ${monthLong(pS.min.p)}; tertinggi ${fmtRp(pS.max.value)} pada ${monthLong(pS.max.p)}.` +
-      (pS.negatives.length ? ` Rugi pada ${pS.negatives.map(x => monthLong(x.p)).join(', ')}.` : ''));
+      (pS.negatives.filter(x => !focusKeys(d).length || inFocus(d, x.p)).length ? ` Rugi pada ${pS.negatives.filter(x => !focusKeys(d).length || inFocus(d, x.p)).map(x => monthLong(x.p)).join(', ')}.` : ''));
   }
   const pt = describeDataPatterns(d); if (pt) L.push(pt);
   // Pengeluaran: cakupan bulan berbeda?
@@ -1518,7 +1584,7 @@ function buildFlow(d) {
   });
 
   // Konsistensi dengan tabel utama & tabel mandor
-  const panenVsTotal = meanRelDiff(d.flowPanen, d.totalJjg);
+  const panenVsTotal = focusKeys(d).length ? meanRelDiff(focusSeries(d, d.flowPanen), focusSeries(d, d.totalJjg), 1) : meanRelDiff(d.flowPanen, d.totalJjg);
   const mandor = [];
   [['panen', d.mandorPanen, d.flowPanen], ['muat', d.mandorMuat, d.flowMuat]].forEach(([role, m, ser]) => {
     if (!m) return;
@@ -1531,10 +1597,13 @@ function buildFlow(d) {
   });
 
   // Konsistensi janjang terjual: tabel alur (berberat + tanpa berat) vs tabel utama (total_sale_jjg + tanpa berat)
-  const soldVsMain = (d.saleJjg || []).some(x => x.value) ? months.map(p => {
-    const main = (valAt(d.saleJjg, p) || 0) + (valAt(d.noWeightJjg || [], p) || 0), fl = valAt(d.flowSold, p);
-    return { p, main, flow: fl, nwMain: valAt(d.noWeightJjg || [], p) || 0, nwFlow: valAt(d.flowSoldNoWeight || [], p) || 0 };
-  }).filter(x => x.flow !== null && Math.abs(x.flow - x.main) > Math.max(10, x.main * 0.02)) : [];
+  // Hanya bulan laporan & bulan sebelumnya. Tabel alur boleh sama dengan total_sale_jjg saja (tanpa ditambah janjang
+  // tanpa berat): kedua definisi dianggap konsisten, yang ditandai hanya bila keduanya berbeda.
+  const near2 = (a, b) => Math.abs(a - b) <= Math.max(10, b * 0.02);
+  const soldVsMain = (d.saleJjg || []).some(x => x.value) ? months.filter(p => !focusKeys(d).length || inFocus(d, p)).map(p => {
+    const sale = valAt(d.saleJjg, p) || 0, main = sale + (valAt(d.noWeightJjg || [], p) || 0), fl = valAt(d.flowSold, p);
+    return { p, main, sale, flow: fl, nwMain: valAt(d.noWeightJjg || [], p) || 0, nwFlow: valAt(d.flowSoldNoWeight || [], p) || 0 };
+  }).filter(x => x.flow !== null && !near2(x.flow, x.main) && !near2(x.flow, x.sale)) : [];
   const nwTot = d.flowSoldNoWeight && d.flowSoldNoWeight.length ? months.reduce((s, p) => s + (valAt(d.flowSoldNoWeight, p) || 0), 0) : 0;
 
   // Kebocoran PER BULAN: bulan laporan (terakhir) dibandingkan bulan sebelumnya. Dinilai dengan BJR & harga bulan itu.
@@ -1647,7 +1716,6 @@ function describeFlow(d) {
       `alur bulan itu belum dapat dinilai, angka di bawah memakai ${monthLong(F.cur.p)}. Jangan menulisnya sebagai janjang hilang; sarankan input penjualan.`);
     L.push(`ALUR JANJANG BULAN LAPORAN (pakai angka ini untuk judul, KPI, dan ringkasan): ${mline(F.cur)}.`);
     if (F.prev) L.push(`- Pembanding ${F.cur.afterGap ? 'terakhir yang terukur' : 'bulan sebelumnya'}: ${mline(F.prev)}.`);
-    L.push(`- Per bulan (panen − terjual bulan itu): ${F.monthly.map(s => `${s.label} ${s.salesMissing ? 'penjualan belum diinput' : `${fmt(s.gapJjg, 0)} jjg (${fmt(s.gapPct, 0)}%)`}`).join('; ')}.`);
   }
   if (F.tripMerged) L.push('- Tahap masuk trip belum dicatat terpisah (sama dengan dimuat), jadi tidak ditampilkan di corong.');
   const cnw = F.cur && F.cur.soldNoWeight, cSold = F.cur && F.cur.stages[F.cur.stages.length - 1].total;
@@ -1658,9 +1726,7 @@ function describeFlow(d) {
   if (DECK_CONFIG.TONASE_BASIS === 'terjual' && F.bjrSold && F.bjrPanen && F.bjrSold > F.bjrPanen * 1.15 && nwShare <= DECK_CONFIG.THRESHOLDS.NOWEIGHT_PCT && !F.overSold) {
     L.push(`- BJR berbasis janjang terjual ${fmt(F.bjrSold, 1)} kg vs berbasis janjang dipanen ${fmt(F.bjrPanen, 1)} kg: BJR rendah kemungkinan sebagian karena janjang yang dipanen tidak semuanya sampai terjual (tonase hanya dari janjang terjual).`);
   }
-  const gaps = F.monthlyGap.filter(g => g.value > 0).sort((a, b) => b.value - a.value).slice(0, 3);
-  if (gaps.length) L.push(`- Bulan dengan selisih panen − muat terbesar (per bulan): ${gaps.map(g => `${monthLong(g.p)} ${fmt(g.value, 0)} jjg`).join(', ')}.`);
-  if (F.panenVsTotal !== null && F.panenVsTotal > 2) L.push(`TIDAK KONSISTEN (${fmt(F.panenVsTotal, 0)}%): jjg dipanen di tabel alur berbeda dengan total janjang dipanen di tabel produksi.`);
+  if (F.panenVsTotal !== null && F.panenVsTotal > 2) L.push(`TIDAK KONSISTEN (${fmt(F.panenVsTotal, 0)}%, ${monthShort(F.cur ? F.cur.p : d.reportP)}): jjg dipanen di tabel alur berbeda dengan total janjang dipanen di tabel produksi.`);
   F.mandor.forEach(m => {
     const diff = Math.abs(m.mandorTotal / m.flowTotal - 1) * 100;
     L.push(`- ${m.label} mandor ${m.role} (${m.names.join(', ')}): total ${fmt(m.mandorTotal, 0)} jjg vs tabel alur ${fmt(m.flowTotal, 0)} jjg${diff > 10 ? ' (berbeda >10%, perlu dicocokkan)' : ' (cocok)'}.`);

@@ -317,12 +317,17 @@ function describeUpkeepMonthly(d) {
   const F = U.fert;
   L.push(`- Pemupukan (${U.matAny ? 'biaya pekerja + material yang diinput' : 'biaya kerja aplikasi; harga pupuk belum tentu termasuk'}) tercatat di ${F.months} dari ${F.of} bulan${F.last ? ` (terakhir ${monthLong(F.last)}${F.monthsSince ? `, ${F.monthsSince} bulan sebelum bulan laporan` : ', bulan laporan'})` : ''}` +
     `${F.rp ? `, total ${rp(F.rp)}${F.rpHaYear ? ` ≈ ${rp(F.rpHaYear)}/ha/tahun` : ''}` : ''}; acuan umum 2–3 kali aplikasi per tahun.`);
-  U.spikes.slice(0, 4).forEach(s => L.push(`PERLU DICEK: biaya ${s.name} ${monthLong(s.p)} ${rp(s.cost)}, ${timesText(s.ratio)} median bulan lain (${rp(s.median)}); kemungkinan salah input jumlah atau satuan, atau pekerjaan besar sekali jalan.`));
-  U.monthSpikes.filter(m => !U.spikes.some(s => mkey(s.p) === mkey(m.p)) || (m.perHa && m.perHa > DECK_CONFIG.THRESHOLDS.UPKEEP_MAX_RP_HA_MONTH)).slice(0, 2).forEach(m => L.push(`PERLU DICEK: total upkeep ${monthLong(m.p)} ${rp(m.total)}` +
+  // Temuan hanya untuk bulan laporan & bulan sebelumnya; bulan lama cukup disebut tidak dipakai sebagai pembanding
+  const foc = x => !focusKeys(d).length || inFocus(d, x.p);
+  const oldOut = U.months.filter(m => !foc(m) && (U.absurd.indexOf(m) >= 0 || U.spikes.some(s => mkey(s.p) === mkey(m.p)))).map(m => m.label);
+  if (oldOut.length) L.push(`- Catatan (bukan temuan): biaya ${oldOut.join(', ')} jauh di atas biasanya sehingga tidak dipakai sebagai pembanding "biasanya".`);
+  U.spikes.filter(foc).slice(0, 4).forEach(s => L.push(`PERLU DICEK: biaya ${s.name} ${monthLong(s.p)} ${rp(s.cost)}, ${timesText(s.ratio)} median bulan lain (${rp(s.median)}); kemungkinan salah input jumlah atau satuan, atau pekerjaan besar sekali jalan.`));
+  U.monthSpikes.filter(foc).filter(m => !U.spikes.some(s => mkey(s.p) === mkey(m.p)) || (m.perHa && m.perHa > DECK_CONFIG.THRESHOLDS.UPKEEP_MAX_RP_HA_MONTH)).slice(0, 2).forEach(m => L.push(`PERLU DICEK: total upkeep ${monthLong(m.p)} ${rp(m.total)}` +
     `${m.perHa ? ` (${rp(m.perHa)}/ha, tidak wajar untuk satu bulan)` : ''}${m.median ? `; median bulan lain ${rp(m.median)}` : ''}; kemungkinan salah input.`));
-  if (U.tinyItems.length) L.push(`PERLU DICEK: biaya ${U.tinyItems.slice(0, 3).map(x => `${x.name} ${monthShort(x.p)} Rp${fmt(x.cost, 0)}`).join(', ')} terlalu kecil untuk satu pekerjaan sebulan; kemungkinan yang diisi jumlah/satuan, bukan rupiah.`);
-  if (U.sumMismatch.length) L.push(`TIDAK KONSISTEN: jumlah rincian pekerjaan ≠ total_cost pada ${U.sumMismatch.map(m => `${m.label} (${rp(m.itemSum)} vs ${rp(m.total)})`).slice(0, 3).join(', ')}.`);
-  if (U.crossMismatch.length) L.push(`TIDAK KONSISTEN: ${U.split ? 'biaya pekerja upkeep' : 'total upkeep'} berbeda dengan biaya perawatan di tabel biaya pekerja pada ${U.crossMismatch.map(x => `${monthShort(x.p)} (${rp(x.upkeep)} vs ${rp(x.biaya)})`).slice(0, 3).join(', ')}; samakan sumber pencatatan.`);
+  const tiny = U.tinyItems.filter(foc), sumMis = U.sumMismatch.filter(foc), crossMis = U.crossMismatch.filter(foc);
+  if (tiny.length) L.push(`PERLU DICEK: biaya ${tiny.slice(0, 3).map(x => `${x.name} ${monthShort(x.p)} Rp${fmt(x.cost, 0)}`).join(', ')} terlalu kecil untuk satu pekerjaan sebulan; kemungkinan yang diisi jumlah/satuan, bukan rupiah.`);
+  if (sumMis.length) L.push(`TIDAK KONSISTEN: jumlah rincian pekerjaan ≠ total_cost pada ${sumMis.map(m => `${m.label} (${rp(m.itemSum)} vs ${rp(m.total)})`).slice(0, 3).join(', ')}.`);
+  if (crossMis.length) L.push(`TIDAK KONSISTEN: ${U.split ? 'biaya pekerja upkeep' : 'total upkeep'} berbeda dengan biaya perawatan di tabel biaya pekerja pada ${crossMis.map(x => `${monthShort(x.p)} (${rp(x.upkeep)} vs ${rp(x.biaya)})`).slice(0, 3).join(', ')}; samakan sumber pencatatan.`);
   return L.join('\n');
 }
 

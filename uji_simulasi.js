@@ -434,7 +434,7 @@ ok(run2(`r04.when({ yield: [], upkeep: null, marihat: { reliable: false, achTon:
    run2(`r04.when({ yield: [], upkeep: null, marihat: { reliable: true, achTon: 0.28, realTonHa: 0.45, month: { y: 2026, m: 9 }, pot: { ton: 19.6 }, potMon: { ton: 19.6 / 12 }, cls: 'S3' } }).priority`) === 'tinggi',
   'R04 tidak terpicu dari produktivitas yang disetahunkan dari data pendek');
 ctx2.yUp = [5, 6, 7, 8, 9, 10].map((v, i) => ({ p: { y: 2026, m: i }, label: 'x', value: v }));
-ok(run2(`r17.when({ yield: yUp, marihat: { achTon: 0.29 } })`) === null && !!run2(`r17.when({ yield: yUp, marihat: { achTon: 0.95 } })`),
+ok(run2(`r17.when({ reportP: { y: 2026, m: 5 }, yield: yUp, marihat: { achTon: 0.29 } })`) === null && !!run2(`r17.when({ reportP: { y: 2026, m: 5 }, yield: yUp, marihat: { achTon: 0.95 } })`),
   'R17 (pertahankan praktik baik) tidak muncul bila hasil masih < 70% standar');
 
 // 10c. File script belum lengkap -> pesan menyebut nama file (bukan "buildBlockProduction is not defined")
@@ -809,5 +809,45 @@ const UG0 = run2(upGridLM(0));
 ok(UG0.split && !UG0.mat && /Biaya material \(kolom material_cost\) bernilai 0 di seluruh 3 bulan/.test(UG0.facts) && !/Komposisi/.test(UG0.facts) &&
    /Biaya material belum diinput; angka ini biaya pekerja saja/.test(UG0.cap) && UG0.row.length === 6,
   'material 0 di semua bulan = belum diinput: tidak dianalisis, slide menyebut angka = biaya pekerja saja');
+
+// FOKUS: temuan & rekomendasi hanya bulan laporan vs bulan sebelumnya (bulan lama bisa belum rapi pencatatannya)
+const MT = run2(`monthsInText('Terjual Feb/Jul/Okt 26 beda; Mei 2026 naik; Des 25 rugi; Juni 2026; 26 jjg').map(mkey).join()`);
+ok(MT === '2026-4,2026-5,2026-1,2026-6,2026-9,2025-11', `bulan di teks terbaca (Feb/Jul/Okt 26, Mei 2026, Des 25, Juni 2026): ${MT}`);
+const FO = run2(`(function(){ const d = { reportP: { y: 2026, m: 10 } };
+  return [isOldMonthFinding(d, 'PERLU DICEK: biaya Pembabatan Mei 2026 Rp178 juta'), isOldMonthFinding(d, 'TIDAK KONSISTEN: janjang terjual Okt 26 alur 100 vs 120'),
+          isOldMonthFinding(d, 'Rugi pada Mei 2026.'), isOldMonthFinding(d, 'PERLU DICEK: BJR di bawah standar'),
+          focusFacts(d, 'a\\nPERLU DICEK: biaya Pembabatan Mei 2026 Rp178 juta\\nb')]; })()`);
+ok(FO[0] === true && FO[1] === false && FO[2] === false && FO[3] === false && /^a\n- Konteks bulan lama \(BUKAN temuan.*\): biaya Pembabatan Mei 2026/.test(FO[4]) && !/PERLU DICEK/.test(FO[4]),
+  'temuan yang hanya menyebut bulan lama diturunkan jadi konteks; temuan bulan laporan/bulan lalu tetap');
+ctx2.dUpF = Object.assign({}, ctx2.dUp, { reportP: { y: 2026, m: 8 } });
+const UF1 = run2('describeUpkeepMonthly(dUpF)'), R25F = run2(`RECO_CATALOG.find(r => r.code === 'R25').when(dUpF)`);
+ok(!/PERLU DICEK: biaya Pembabatan/.test(UF1) && /Catatan \(bukan temuan\): biaya Jun 26/.test(UF1) && /TIDAK KONSISTEN: .* Agu 26/.test(UF1) && R25F && /Agu 26/.test(R25F.evidence) && !/Pembabatan|Jun/.test(R25F.evidence),
+  `lonjakan upkeep Jun (3 bulan sebelum bulan laporan Sep) bukan temuan; rekomendasi hanya dari bulan lalu: ${R25F && R25F.evidence}`);
+const MS = run2(`(function(){ const pm = m => ({ y: 2026, m }); const d = { reportP: pm(8), jjgHa: [{p:pm(6),value:100},{p:pm(7),value:120},{p:pm(8),value:96}] };
+  return [momSignal(d, d.jjgHa), RECO_CATALOG.find(r => r.code === 'R01').when(Object.assign({ blockProd: null }, d))]; })()`);
+ok(MS[0].trend === 'turun' && Math.round(MS[0].pct) === -20 && /JJG\/ha Sep 26 turun 20% vs Agu 26/.test(MS[1].evidence),
+  `rekomendasi memakai bulan laporan vs bulan lalu, bukan tren 12 bulan: ${MS[1].evidence}`);
+const NW = run2(`(function(){ const pm = m => ({ y: 2026, m }); const mk = (m, nw, sold) => ({ p: pm(m), label: 'x', nw, sold, share: nw / (nw + sold) * 100, rp: null });
+  const R = RECO_CATALOG.find(r => r.code === 'R20');
+  return [R.when({ reportP: pm(8), noWeight: { share: 40, nwSum: 9000, monthly: [mk(5, 9000, 1000), mk(7, 0, 5000), mk(8, 10, 5000)] } }),
+          R.when({ reportP: pm(8), noWeight: { share: 5, nwSum: 2000, monthly: [mk(7, 0, 5000), mk(8, 2000, 3000)] } })]; })()`);
+ok(NW[0] === null && NW[1] && /^Sep 26: data penjualan 40% janjang belum diinput .*Agu 26 0%/.test(NW[1].evidence),
+  'R20 (input penjualan) dinilai dari bulan laporan vs bulan lalu, bukan total periode');
+
+// Janjang terjual antar-tabel: alur = total_sale_jjg (tanpa ditambah janjang tanpa berat) dianggap konsisten; bulan lama tidak dicek
+const SV = run2(`(function(){ const rp = D2.reportP, keys = [mkey(rp), mkey(prevMonthOf(rp))];
+  const sale = D2.flowSold.map(x => ({ p: x.p, label: x.label, value: x.value }));
+  const nw = D2.flowSold.map(x => ({ p: x.p, label: x.label, value: 300 }));
+  const D4 = Object.assign({}, D2, { saleJjg: sale, noWeightJjg: nw, flowSoldNoWeight: [] });
+  const a = buildFlow(D4).soldVsMain.length;
+  // bulan lama berbeda jauh -> tetap tidak ditandai; bulan laporan berbeda dari kedua definisi -> ditandai
+  const old = D2.flowSold.find(x => keys.indexOf(mkey(x.p)) < 0);
+  const sale2 = sale.map(x => (mkey(x.p) === mkey(old.p) ? Object.assign({}, x, { value: x.value + 5000 }) : x));
+  const b = buildFlow(Object.assign({}, D4, { saleJjg: sale2 })).soldVsMain.length;
+  const sale3 = sale.map(x => (mkey(x.p) === mkey(rp) ? Object.assign({}, x, { value: x.value + 5000 }) : x));
+  const c = buildFlow(Object.assign({}, D4, { saleJjg: sale3 })).soldVsMain.map(x => mkey(x.p));
+  return [a, b, c.join(), mkey(rp)]; })()`);
+ok(SV[0] === 0 && SV[1] === 0 && SV[2] === SV[3],
+  'janjang terjual antar-tabel: alur = total_sale_jjg tidak dianggap beda; selisih bulan lama tidak ditandai; selisih bulan laporan tetap ditandai');
 
 console.log(process.exitCode ? '\nADA YANG GAGAL' : '\nSEMUA UJI LOLOS');
