@@ -300,10 +300,18 @@ function catalogForPrompt() {
 }
 
 /** Rekomendasi cadangan (tanpa Gemini) dari kode yang terindikasi. */
+/** Potong bukti per klausa ("; ") agar tidak tersisa potongan seperti "; biaya." atau "mulai dari blok.". */
+function trimEvidenceClauses(text, maxChars) {
+  const parts = String(text || '').replace(/\s+/g, ' ').trim().split(/;\s*/);
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i++) { const next = out + '; ' + parts[i]; if (next.length > maxChars) break; out = next; }
+  return out.length <= maxChars ? out : trimToSentence(out, maxChars);
+}
+
 function fallbackActionsFromCatalog(candidates) {
   return candidates.slice(0, 4).map(c => {
     const r = recoByCode(c.code);
-    return { code: c.code, title: r.title, evidence: trimToSentence(String(c.evidence || ''), 100), detail: trimToSentence(r.action, AI_LIMITS.ACTION_DETAIL),
+    return { code: c.code, title: r.title, evidence: trimEvidenceClauses(c.evidence, 100), detail: trimToSentence(r.action, AI_LIMITS.ACTION_DETAIL),
              priority: c.priority, timeline: c.priority === 'tinggi' ? '1–3 bulan' : '3–12 bulan', impact: '', basis_pages: c.pages };
   });
 }

@@ -850,4 +850,10 @@ const SV = run2(`(function(){ const rp = D2.reportP, keys = [mkey(rp), mkey(prev
 ok(SV[0] === 0 && SV[1] === 0 && SV[2] === SV[3],
   'janjang terjual antar-tabel: alur = total_sale_jjg tidak dianggap beda; selisih bulan lama tidak ditandai; selisih bulan laporan tetap ditandai');
 
+// Bukti di kartu Temuan dipotong per klausa, bukan per kata (tidak ada sisa "; biaya." / "mulai dari blok.")
+const TE = run2(`fallbackActionsFromCatalog([{ code: 'R04', priority: 'tinggi', evidence: 'produktivitas November 2026 0,77 t/ha, baru 36% dari standar Marihat S3 per bulan (2,11); biaya pupuk 3% upkeep' },
+  { code: 'R23', priority: 'tinggi', evidence: 'indikasi kurang pupuk: hasil 36% dari standar Marihat dan BJR 42% dari standar; mulai dari blok A08, A07, A06' }]).map(a => a.evidence)`);
+ok(TE[0] === 'produktivitas November 2026 0,77 t/ha, baru 36% dari standar Marihat S3 per bulan (2,11)' &&
+   TE[1] === 'indikasi kurang pupuk: hasil 36% dari standar Marihat dan BJR 42% dari standar', `bukti dipotong per klausa: ${JSON.stringify(TE)}`);
+
 console.log(process.exitCode ? '\nADA YANG GAGAL' : '\nSEMUA UJI LOLOS');
