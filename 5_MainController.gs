@@ -545,7 +545,7 @@ function buildCostStructure(d) {
   if (profit !== null) rows.push({ name: 'Laba kotor', cur: profit, ref: avgOf(d.profit), share: null, perKg: perKgOk ? profit / (ton * 1000) : null, kind: 'profit' });
   // Rincian perawatan bulan itu per kelompok pekerjaan (pemupukan, gulma, ...), dari tabel upkeep per bulan
   const U = d.upkeepAnalysis;
-  const cats = U && !U.curAbsurd ? (U.catSeries || []).map(c => ({ name: c.name, value: valAt(c.series, p) || 0 })).filter(c => c.value > 0)
+  const cats = U && !U.curAbsurd ? (U.catSeriesLabor || U.catSeries || []).map(c => ({ name: c.name, value: valAt(c.series, p) || 0 })).filter(c => c.value > 0)
     .sort((a, b) => b.value - a.value) : [];
   const catTot = cats.reduce((a, c) => a + c.value, 0);
   cats.forEach(c => { c.share = catTot ? (c.value / catTot) * 100 : 0; });
@@ -977,12 +977,15 @@ function buildTopics(d) {
     const UR = upkeepTableRows(d);
     if (UR) T.push({
       id: 'upkeepakt', section: 'Analisis Pengeluaran', title: 'Pekerjaan Perawatan Bulan Laporan',
-      visual: `tabel pekerjaan perawatan ${monthLong(c.p)}: biaya bulan ini, bulan lalu, biasanya (median bulan sebelumnya, Rp juta), catatan lonjakan`,
+      visual: `tabel pekerjaan perawatan ${monthLong(c.p)}: biaya bulan ini${UK.matAny ? ' (pekerja + material) dan bagian materialnya' : ''}, bulan lalu, biasanya (median bulan sebelumnya, Rp juta), catatan lonjakan`,
       facts: describeUpkeepMonthly(d),
       fallback: `${c.items[0].name} menjadi biaya perawatan terbesar ${monthLong(c.p)}, ${fmtRp(c.items[0].cost)} (${fmt(c.total ? c.items[0].cost / c.total * 100 : 0, 0)}% dari ${fmtRp(c.total)}).`,
-      draw: b => drawTable(b, ['Pekerjaan', 'Kategori', `${monthShort(c.p)}\nRp jt`, `${UK.prev ? monthShort(UK.prev.p) : 'Bulan lalu'}\nRp jt`, 'Biasanya\n(median)', 'Catatan'], UR,
-        { colWidths: [2.4, 1.9, 1.1, 1.1, 1.2, 1.9], fontSize: DECK_CONFIG.TYPE.TABLE_CELL, headerSize: DECK_CONFIG.TYPE.TABLE_HEADER, rowHeight: 25, headerHeight: 36, numCols: [2, 3, 4],
-          cellColor: (r, col, txt) => (col === 5 && /lonjakan|naik/.test(txt) ? DECK_CONFIG.COLOR.DANGER : null) })
+      // Template baru dengan biaya material terisi: kolom "Material" (bagian dari biaya bulan laporan)
+      draw: b => drawTable(b, ['Pekerjaan', 'Kategori', `${monthShort(c.p)}\nRp jt`].concat(UK.matAny ? ['Material\nRp jt'] : [],
+          [`${UK.prev ? monthShort(UK.prev.p) : 'Bulan lalu'}\nRp jt`, 'Biasanya\n(median)', 'Catatan']), UR,
+        { colWidths: UK.matAny ? [2.2, 1.7, 1.0, 1.0, 1.0, 1.1, 1.7] : [2.4, 1.9, 1.1, 1.1, 1.2, 1.9], fontSize: DECK_CONFIG.TYPE.TABLE_CELL, headerSize: DECK_CONFIG.TYPE.TABLE_HEADER,
+          rowHeight: 25, headerHeight: 36, numCols: UK.matAny ? [2, 3, 4, 5] : [2, 3, 4],
+          cellColor: (r, col, txt) => (col === (UK.matAny ? 6 : 5) && /lonjakan|naik/.test(txt) ? DECK_CONFIG.COLOR.DANGER : null) })
     });
   }
 
@@ -1345,7 +1348,10 @@ const MAIN_VISUAL = {
 function rawatSummary(d) {
   const U = d.upkeepAnalysis, F = d.fertStatus;
   const cap = [F && F.verdict !== 'sesuai' ? `${F.label}: ${F.reason}.` : '',
-               U && U.spikes[0] && U.cur && mkey(U.spikes[0].p) === mkey(U.cur.p) ? `Biaya ${U.spikes[0].name.toLowerCase()} ${timesText(U.spikes[0].ratio)} biasanya, perlu dicek.` : ''].filter(Boolean).join(' ');
+               U && U.spikes[0] && U.cur && mkey(U.spikes[0].p) === mkey(U.cur.p) ? `Biaya ${U.spikes[0].name.toLowerCase()} ${timesText(U.spikes[0].ratio)} biasanya, perlu dicek.` : '',
+               // Template baru: biaya perawatan = biaya pekerja + biaya material
+               U && U.split && U.cur && !U.curAbsurd ? (U.matAny ? `Biaya perawatan ${monthShort(U.cur.p)} = pekerja ${fmtRpShort(U.cur.labor)} + material ${fmtRpShort(U.cur.material)}.`
+                 : 'Biaya material belum diinput; angka ini biaya pekerja saja.') : ''].filter(Boolean).join(' ');
   if (U && U.cur && !U.curAbsurd) {
     const p = U.cur.p, before = U.before;
     const rows = U.catSeries.map(c => ({ label: c.name, unit: 'Rp juta', cur: (valAt(c.series, p) || 0) / 1e6,

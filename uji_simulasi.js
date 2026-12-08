@@ -786,4 +786,28 @@ ok(/Tidak ada input aplikasi sejak minggu 9\/11/.test(KD.impacts[0]) && /Luas pa
    KD.heads[0] === 'Tidak ada input aplikasi sejak 9/11' && KD.heads.every(h => h.length <= 45) && /Penjualan \(tonase\): 5\/6 bulan tercatat lengkap, 1 bulan baru sebagian; Nov BARU SEBAGIAN/.test(KD.facts),
   `dampak & judul kelengkapan: ${KD.heads[0]} | ${KD.impacts.join(' | ')}`);
 
+// Template upkeep baru: labor_cost (biaya pekerja) + material_cost (biaya material) = biaya perawatan
+const UPI = run2(`parseUpkeepItems('FERTILIZING; 100000; 50000; B07, SPRAYING; 62000; 0; A Jalan, FERTILIZING; 20000; 0; B08', true)`);
+ok(UPI[0].code === 'FERTILIZING' && UPI[0].cost === 170000 && UPI[0].labor === 120000 && UPI[0].material === 50000 && UPI[0].blocks.B07 === 150000 && UPI[1].blocks['A Jalan'] === 62000,
+  `item upkeep baru "KODE; pekerja; material; blok": pemupukan ${UPI[0].labor} + ${UPI[0].material} = ${UPI[0].cost}, blok ${Object.keys(UPI[0].blocks).join('/')}`);
+const UPO = run2(`parseUpkeepItems('PRUNING; 19110000; B03, SPRAYING; 180000; B06', false)`);
+ok(UPO[0].cost === 19110000 && UPO[0].blocks.B03 === 19110000 && UPO[1].blocks.B06 === 180000, 'item upkeep format lama "KODE; biaya; blok" tetap terbaca');
+const upGridLM = (mat) => `(function(){ const H = ['month', 'labor_cost(pekerja)', 'material_cost', 'activity_group (name; labor_cost; material_cost; block_name)'];
+  const R = [[new Date(2026, 6, 1), 1000000, 0, 'SPRAYING; 1000000; 0; B01'], [new Date(2026, 7, 1), 1200000, 0, 'SPRAYING; 1200000; 0; B01'],
+             [new Date(2026, 8, 1), 1500000, ${mat}, 'SPRAYING; 900000; ${mat}; B01, PRUNING; 600000; 0; B02']];
+  const v = [['Upkeep Cost 12 bulan juga', '', '', '']].concat([H], R), disp = v.map(r => r.map(x => x instanceof Date ? (x.getDate() + '/' + (x.getMonth() + 1) + '/' + x.getFullYear()) : String(x)));
+  const D3 = Object.assign({}, D2); D3.upkeepMonthly = readUpkeepMonthly(v, disp); D3.upkeepAnalysis = buildUpkeepAnalysis(D3);
+  const U = D3.upkeepAnalysis, rs = rawatSummary(D3);
+  return { m: D3.upkeepMonthly.map(x => [x.labor, x.material, x.total]), split: U.split, mat: U.matAny, facts: describeUpkeepMonthly(D3), cap: rs ? rs.caption : '',
+           row: upkeepTableRows(D3)[0], lab: (U.catSeriesLabor.find(c => c.key === 'gulma').series.pop() || {}).value }; })()`;
+const UG = run2(upGridLM(800000));
+ok(JSON.stringify(UG.m) === '[[1000000,0,1000000],[1200000,0,1200000],[1500000,800000,2300000]]' && UG.split && UG.mat &&
+   /biaya perawatan = biaya pekerja \(upah\) \+ biaya material/.test(UG.facts) && /Komposisi September 2026: biaya pekerja Rp1,50 juta, biaya material Rp800\.000 \(35% dari biaya perawatan\)/.test(UG.facts) &&
+   /= pekerja .* \+ material /.test(UG.cap) && UG.row.length === 7 && UG.lab === 900000,
+  `upkeep template baru: total = pekerja + material (${UG.m[2].join(' / ')}); slide: "${UG.cap.split('. ').pop()}"; tabel ada kolom material; slide biaya pekerja memakai upah saja`);
+const UG0 = run2(upGridLM(0));
+ok(UG0.split && !UG0.mat && /Biaya material \(kolom material_cost\) bernilai 0 di seluruh 3 bulan/.test(UG0.facts) && !/Komposisi/.test(UG0.facts) &&
+   /Biaya material belum diinput; angka ini biaya pekerja saja/.test(UG0.cap) && UG0.row.length === 6,
+  'material 0 di semua bulan = belum diinput: tidak dianalisis, slide menyebut angka = biaya pekerja saja');
+
 console.log(process.exitCode ? '\nADA YANG GAGAL' : '\nSEMUA UJI LOLOS');

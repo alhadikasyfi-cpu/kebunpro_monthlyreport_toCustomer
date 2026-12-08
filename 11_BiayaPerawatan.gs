@@ -1,8 +1,12 @@
 /**
  * File 11: BiayaPerawatan.gs
- * Analisis BIAYA PERAWATAN (upkeep) PER BULAN dari tabel "Upkeep Cost":
- *   month | activity_group (name; cost) | total_cost
- *   2025-10-01 | PRUNING; 19110000, SPRAYING; 180000, FERTILIZING; 3166000 | 22456000
+ * Analisis BIAYA PERAWATAN (upkeep) PER BULAN dari tabel "Upkeep Cost". Dua template dibaca:
+ *   lama: month | activity_group (name; cost; block_name) | total_cost
+ *         2025-10-01 | PRUNING; 19110000; B03, SPRAYING; 180000; B06 | 19290000
+ *   baru: month | labor_cost(pekerja) | material_cost | activity_group (name; labor_cost; material_cost; block_name)
+ *         2025-12-01 | 977800 | 0 | FERTILIZING; 172296; 0; B07, SPRAYING; 62000; 0; B09
+ *   Template baru: biaya perawatan = biaya pekerja (labor_cost) + biaya material/bahan (material_cost).
+ *   Material 0 di semua bulan = belum diinput -> tidak dianalisis; total perawatan = biaya pekerja saja.
  *
  *  - Kode pekerjaan (PRUNING, SLASHING, ...) diterjemahkan ke nama Indonesia dan dikelompokkan per kategori
  *    (pemupukan, pengendalian gulma, perawatan tanaman, panen & brondolan, jalan & infrastruktur, kendaraan & operator).
@@ -96,17 +100,22 @@ function upkeepActivity(raw) {
  * "KODE; biaya" atau format per blok "KODE; biaya; blok" dipisah koma -> item per kode pekerjaan (biaya dijumlah),
  * masing-masing dengan rincian biaya per blok {blocks: {blok: Rp}} bila blok dicatat.
  */
-function parseUpkeepItems(text) {
+function parseUpkeepItems(text, split) {
   const out = {};
   String(text || '').split(/,\s*(?=[A-Za-z_][^;,]*;)/).forEach(part => {
-    const m = part.match(/^\s*([^;]+);\s*([^;]+?)\s*(?:;\s*(.*?))?\s*$/);
-    if (!m) return;
-    const cost = parseNum(m[2]);
-    if (cost === null) return;
-    const a = upkeepActivity(m[1]);
-    if (!out[a.code]) out[a.code] = Object.assign({ cost: 0, blocks: {} }, a);
+    const f = part.split(';').map(s => s.trim());
+    if (f.length < 2 || !f[0]) return;
+    // split (template baru): "KODE; biaya pekerja; biaya material; blok"; lama: "KODE; biaya; blok"
+    const isSplit = split && f.length >= 3 && parseNum(f[2]) !== null;
+    const labor = parseNum(f[1]);
+    if (labor === null) return;
+    const material = isSplit ? (parseNum(f[2]) || 0) : 0;
+    const cost = labor + material, blk = f.slice(isSplit ? 3 : 2).join(';').trim();
+    const a = upkeepActivity(f[0]);
+    if (!out[a.code]) out[a.code] = Object.assign({ cost: 0, labor: 0, material: 0, blocks: {} }, a);
     out[a.code].cost += cost;
-    const blk = String(m[3] || '').trim();
+    out[a.code].labor += labor;
+    out[a.code].material += material;
     if (blk) out[a.code].blocks[blk] = (out[a.code].blocks[blk] || 0) + cost;
   });
   return Object.keys(out).map(k => out[k]).sort((a, b) => b.cost - a.cost);
@@ -120,17 +129,33 @@ function readUpkeepMonthly(values, display) {
   const H = DECK_CONFIG.HEADERS;
   const at = findCell(display, H.UPKEEP_HEADER);
   if (!at) return null;
-  const c0 = at.c - 1;                        // kolom bulan tepat di kiri kolom activity_group
-  if (c0 < 0 || !/month|bulan/.test(norm(display[at.r][c0]))) return null;
+  const hdr = display[at.r];
+  // kolom bulan: kolom "month/bulan" terdekat di kiri activity_group (template baru: ada kolom biaya pekerja & material di antaranya)
+  let c0 = -1;
+  for (let c = at.c - 1; c >= 0 && c >= at.c - 4; c--) if (/month|bulan/.test(norm(hdr[c]))) { c0 = c; break; }
+  if (c0 < 0) return null;
+  const bare = v => norm(v).replace(/\s*\(.*\)\s*$/, '');
+  const colOf = aliases => { const L = aliases.map(norm);
+    for (let c = c0 + 1; c <= at.c + 2 && c < hdr.length; c++) if (c !== at.c && (L.indexOf(norm(hdr[c])) >= 0 || L.indexOf(bare(hdr[c])) >= 0)) return c;
+    return -1; };
+  const cL = colOf(H.UPKEEP_LABOR || []), cM = colOf(H.UPKEEP_MATERIAL || []), split = cL >= 0 || cM >= 0;
   const rows = [];
   for (let r = at.r + 1; r < values.length; r++) {
     const pv = values[r][c0], txt = display[r][at.c];
     const p = parseMonth(pv) || parseMonth(display[r][c0]);
     if (!p) { if (isBlank(display[r][c0]) && isBlank(txt)) break; continue; }
-    const items = parseUpkeepItems(txt);
+    const items = parseUpkeepItems(txt, split);
     const itemSum = items.reduce((a, x) => a + x.cost, 0);
-    const total = parseNum(values[r][at.c + 1]);
-    rows.push({ p, label: monthShort(p), items, itemSum, total: total !== null ? total : itemSum });
+    if (split) {
+      // Biaya perawatan = biaya pekerja + biaya material (kolom kosong -> jumlah rinciannya)
+      const lv = cL >= 0 ? parseNum(values[r][cL]) : null, mv = cM >= 0 ? parseNum(values[r][cM]) : null;
+      const labor = lv !== null ? lv : items.reduce((a, x) => a + x.labor, 0);
+      const material = mv !== null ? mv : items.reduce((a, x) => a + x.material, 0);
+      rows.push({ p, label: monthShort(p), items, itemSum, labor, material, total: labor + material });
+    } else {
+      const total = parseNum(values[r][at.c + 1]);
+      rows.push({ p, label: monthShort(p), items, itemSum, labor: null, material: null, total: total !== null ? total : itemSum });
+    }
   }
   const full = rows.filter(x => !isPartialMonth(x.p)).sort((a, b) => (a.p.y - b.p.y) || (a.p.m - b.p.m));
   return full.length ? full : null;
@@ -159,6 +184,8 @@ function buildUpkeepAnalysis(d) {
   const repP = lastMain ? lastMain.p : M[M.length - 1].p;
   const months = M.filter(x => (x.p.y * 12 + x.p.m) <= (repP.y * 12 + repP.m));
   if (!months.length) return null;
+  // Template baru: biaya pekerja + biaya material per bulan. Material 0 di semua bulan = belum diinput (tidak dianalisis).
+  const split = months.some(m => m.labor !== null && m.labor !== undefined), matAny = split && months.some(m => m.material > 0);
   const key = mkey;
   const cur = months.find(x => key(x.p) === key(repP)) || null;
   const prevCal = { y: repP.m === 0 ? repP.y - 1 : repP.y, m: (repP.m + 11) % 12 };
@@ -207,13 +234,19 @@ function buildUpkeepAnalysis(d) {
   const near = (a, b) => Math.abs(a - b) <= Math.max(1000, Math.abs(b) * 0.01);
   const sumMismatch = months.filter(m => m.items.length && !near(m.itemSum, m.total));
   // Pakai angka mentah tabel biaya (sebelum bulan tidak wajar disisihkan); urut dari selisih terbesar
-  const crossMismatch = months.map(m => ({ p: m.p, upkeep: m.total, biaya: valAt(d.costUpkeepRaw || d.costUpkeep || [], m.p) }))
-    .filter(x => x.biaya !== null && x.biaya !== undefined && !near(x.upkeep, x.biaya))
+  // Tabel biaya pekerja (upkeep_cost_idr) berisi upah saja: pada template baru dicocokkan dengan biaya pekerja upkeep
+  // (atau total bila tabel biaya ternyata sudah termasuk material)
+  const crossMismatch = months.map(m => ({ p: m.p, upkeep: split ? m.labor : m.total, total: m.total, biaya: valAt(d.costUpkeepRaw || d.costUpkeep || [], m.p) }))
+    .filter(x => x.biaya !== null && x.biaya !== undefined && !near(x.upkeep, x.biaya) && !near(x.total, x.biaya))
     .sort((a, b) => Math.abs(b.upkeep - b.biaya) - Math.abs(a.upkeep - a.biaya));
 
   // Seri per kategori (untuk grafik bertumpuk) dan total
   const catSeries = UPKEEP_CATEGORIES.map(c => ({ key: c.key, name: c.name, color: c.color,
     series: months.map(m => ({ p: m.p, label: m.label, value: isAbsurd(m) ? null : m.items.filter(it => it.cat === c.key).reduce((a, it) => a + it.cost, 0) })) }))
+    .filter(c => c.series.some(x => x.value > 0));
+  // Per kategori, biaya pekerja saja (untuk slide biaya pekerja; tabel biaya pekerja tidak termasuk material)
+  const catSeriesLabor = !split ? catSeries : UPKEEP_CATEGORIES.map(c => ({ key: c.key, name: c.name, color: c.color,
+    series: months.map(m => ({ p: m.p, label: m.label, value: isAbsurd(m) ? null : m.items.filter(it => it.cat === c.key).reduce((a, it) => a + it.labor, 0) })) }))
     .filter(c => c.series.some(x => x.value > 0));
   const totalSeries = months.map(m => ({ p: m.p, label: m.label, value: isAbsurd(m) ? null : m.total }));
   const perHa = area ? months.map(m => ({ p: m.p, label: m.label, value: isAbsurd(m) ? null : m.total / area })) : [];
@@ -230,6 +263,8 @@ function buildUpkeepAnalysis(d) {
       spike: spikes.some(s => key(s.p) === key(cur.p) && s.code === it.code) });
   }) : [];
   const avgPrev = before.length ? upkeepMedian(before.map(m => m.total)) : null;   // median bulan sebelumnya
+  const avgLabor = split && before.length ? upkeepMedian(before.map(m => m.labor)) : null;
+  const avgMaterial = matAny && before.length ? upkeepMedian(before.map(m => m.material)) : null;
 
   // Pemupukan tercatat: bulan dengan biaya pemupukan, terakhir kapan, Rp/ha setahun (dari bulan yang tercatat)
   // hanya pekerjaan aplikasi pupuk; biaya yang ditandai lonjakan memakai nilai biasanya (median) agar Rp/ha tidak menggelembung
@@ -242,7 +277,7 @@ function buildUpkeepAnalysis(d) {
     rpHaYear: area && months.length ? (fertRp / months.length) * 12 / area : null,
     perYear: months.length ? (fertMonths.length / months.length) * 12 : null };
 
-  return { months, repP, cur, prev, avgPrev, before, area, absurd, curAbsurd: !!(cur && isAbsurd(cur)), prevAbsurd: !!(prev && isAbsurd(prev)), catSeries, totalSeries, perHa, perTon, top, spikes, monthSpikes,
+  return { months, repP, cur, prev, avgPrev, before, split, matAny, avgLabor, avgMaterial, catSeriesLabor, area, absurd, curAbsurd: !!(cur && isAbsurd(cur)), prevAbsurd: !!(prev && isAbsurd(prev)), catSeries, totalSeries, perHa, perTon, top, spikes, monthSpikes,
            sumMismatch, crossMismatch, fert, tinyItems, spikeLoss: (p, loss) => { const m = months.find(x => key(x.p) === key(p)); return m && loss < 0 && spikeRp(m) >= -loss ? spikes.find(s => key(s.p) === key(p)) : null; }, beforeMain: M.filter(x => (x.p.y * 12 + x.p.m) < (months[0].p.y * 12 + months[0].p.m)).length,
            extraBeforeMain: lastMain ? months.filter(m => !valAt(d.totalJjg || [], m.p) && !valAt(d.flowPanen || [], m.p)).length : 0 };
 }
@@ -255,7 +290,8 @@ function describeUpkeepMonthly(d) {
   // Perubahan: persen; bila lebih dari 5 kali lipat ditulis "N×" (persen ribuan sulit dibaca)
   const pct = (a, b) => (!b ? '-' : a / b > 5 ? `${fmt(a / b, 0)}×` : `${a >= b ? '+' : '−'}${fmt(Math.abs((a - b) / b) * 100, 0)}%`);
   const L = [`BIAYA PERAWATAN (UPKEEP) PER BULAN, ${U.months.length} bulan (${monthShort(U.months[0].p)}–${monthShort(U.months[U.months.length - 1].p)})` +
-    `${U.area ? `; luas pembagi ${fmt(U.area, 1)} ha` : '; luas belum tercatat, biaya per ha tidak dihitung'}:`];
+    `${U.area ? `; luas pembagi ${fmt(U.area, 1)} ha` : '; luas belum tercatat, biaya per ha tidak dihitung'}` +
+    `${U.split ? (U.matAny ? '; biaya perawatan = biaya pekerja (upah) + biaya material (bahan yang dipakai)' : '; biaya perawatan = biaya pekerja saja (biaya material belum diinput)') : ''}:`];
   if (U.cur && U.curAbsurd) {
     L.push(`- Bulan laporan ${monthLong(U.cur.p)}: tercatat ${rp(U.cur.total)} (${rp(U.cur.total / U.area)}/ha dalam sebulan) — TIDAK WAJAR, hampir pasti salah input; ` +
       `angka ini tidak dipakai sebagai pembanding. ${U.prev ? `${monthLong(U.prev.p)} ${rp(U.prev.total)}.` : ''}`);
@@ -264,22 +300,29 @@ function describeUpkeepMonthly(d) {
     L.push(`- Bulan laporan ${monthLong(U.cur.p)}: ${rp(U.cur.total)}${U.area ? ` (${rp(U.cur.total / U.area)}/ha)` : ''}` +
       `${prevOk ? `; ${monthLong(U.prev.p)} ${rp(U.prev.total)} (${pct(U.cur.total, U.prev.total)})` : U.prev ? `; ${monthLong(U.prev.p)} tidak wajar (salah input), tidak dibandingkan` : '; bulan lalu tidak ada data'}` +
       `${U.avgPrev && U.before.length >= 2 ? `; biasanya (median ${U.before.length} bulan sebelumnya) ${rp(U.avgPrev)} (${pct(U.cur.total, U.avgPrev)})` : ''}.`);
+    if (U.matAny) {
+      const sh = m => (m.total ? `${fmt(m.material / m.total * 100, 0)}%` : '-');
+      L.push(`- Komposisi ${monthLong(U.cur.p)}: biaya pekerja ${rp(U.cur.labor)}, biaya material ${rp(U.cur.material)} (${sh(U.cur)} dari biaya perawatan)` +
+        `${prevOk ? `; ${monthLong(U.prev.p)}: pekerja ${rp(U.prev.labor)}, material ${rp(U.prev.material)} (${sh(U.prev)})` : ''}` +
+        `${U.avgLabor !== null && U.before.length >= 2 ? `; biasanya pekerja ${rp(U.avgLabor)}, material ${rp(U.avgMaterial)}` : ''}.`);
+    }
     if (U.top.length) L.push(`- Pekerjaan terbesar ${monthShort(U.cur.p)}: ${U.top.slice(0, 5).map(t => `${t.name} ${rp(t.cost)} (${fmt(t.share, 0)}%` +
-      `${t.avg !== null ? `, biasanya ${rp(t.avg)}` : ''})`).join('; ')}.`);
+      `${U.matAny && t.material > 0 ? `; pekerja ${rp(t.labor)}, material ${rp(t.material)}` : ''}${t.avg !== null ? `, biasanya ${rp(t.avg)}` : ''})`).join('; ')}.`);
   } else L.push(`- Bulan laporan ${monthLong(U.repP)} belum ada di tabel upkeep.`);
+  if (U.split && !U.matAny) L.push(`- Biaya material (kolom material_cost) bernilai 0 di seluruh ${U.months.length} bulan, artinya belum diinput; semua angka perawatan di sini adalah biaya pekerja. JANGAN menganalisis atau menyimpulkan biaya material.`);
   L.push(`- Per kategori (total periode${U.absurd.length ? `, tanpa bulan tidak wajar ${U.absurd.map(m => m.label).join(', ')}` : ''}): ${U.catSeries.map(c => `${c.name} ${rp(c.series.reduce((a, x) => a + (x.value || 0), 0))}`).join('; ')}.`);
   L.push(`- Per bulan: ${U.months.map(m => `${m.label} ${rp(m.total)}`).join('; ')}.`);
   const tons = U.perTon.filter(x => x.value);
   if (tons.length) L.push(`- Biaya perawatan per kg TBS terjual: ${tons.map(x => `${x.label} Rp${fmt(x.value, 0)}`).join('; ')}.`);
   const F = U.fert;
-  L.push(`- Pemupukan (biaya kerja aplikasi; harga pupuk belum tentu termasuk) tercatat di ${F.months} dari ${F.of} bulan${F.last ? ` (terakhir ${monthLong(F.last)}${F.monthsSince ? `, ${F.monthsSince} bulan sebelum bulan laporan` : ', bulan laporan'})` : ''}` +
+  L.push(`- Pemupukan (${U.matAny ? 'biaya pekerja + material yang diinput' : 'biaya kerja aplikasi; harga pupuk belum tentu termasuk'}) tercatat di ${F.months} dari ${F.of} bulan${F.last ? ` (terakhir ${monthLong(F.last)}${F.monthsSince ? `, ${F.monthsSince} bulan sebelum bulan laporan` : ', bulan laporan'})` : ''}` +
     `${F.rp ? `, total ${rp(F.rp)}${F.rpHaYear ? ` ≈ ${rp(F.rpHaYear)}/ha/tahun` : ''}` : ''}; acuan umum 2–3 kali aplikasi per tahun.`);
   U.spikes.slice(0, 4).forEach(s => L.push(`PERLU DICEK: biaya ${s.name} ${monthLong(s.p)} ${rp(s.cost)}, ${timesText(s.ratio)} median bulan lain (${rp(s.median)}); kemungkinan salah input jumlah atau satuan, atau pekerjaan besar sekali jalan.`));
   U.monthSpikes.filter(m => !U.spikes.some(s => mkey(s.p) === mkey(m.p)) || (m.perHa && m.perHa > DECK_CONFIG.THRESHOLDS.UPKEEP_MAX_RP_HA_MONTH)).slice(0, 2).forEach(m => L.push(`PERLU DICEK: total upkeep ${monthLong(m.p)} ${rp(m.total)}` +
     `${m.perHa ? ` (${rp(m.perHa)}/ha, tidak wajar untuk satu bulan)` : ''}${m.median ? `; median bulan lain ${rp(m.median)}` : ''}; kemungkinan salah input.`));
   if (U.tinyItems.length) L.push(`PERLU DICEK: biaya ${U.tinyItems.slice(0, 3).map(x => `${x.name} ${monthShort(x.p)} Rp${fmt(x.cost, 0)}`).join(', ')} terlalu kecil untuk satu pekerjaan sebulan; kemungkinan yang diisi jumlah/satuan, bukan rupiah.`);
   if (U.sumMismatch.length) L.push(`TIDAK KONSISTEN: jumlah rincian pekerjaan ≠ total_cost pada ${U.sumMismatch.map(m => `${m.label} (${rp(m.itemSum)} vs ${rp(m.total)})`).slice(0, 3).join(', ')}.`);
-  if (U.crossMismatch.length) L.push(`TIDAK KONSISTEN: total upkeep berbeda dengan biaya perawatan di tabel biaya pekerja pada ${U.crossMismatch.map(x => `${monthShort(x.p)} (${rp(x.upkeep)} vs ${rp(x.biaya)})`).slice(0, 3).join(', ')}; samakan sumber pencatatan.`);
+  if (U.crossMismatch.length) L.push(`TIDAK KONSISTEN: ${U.split ? 'biaya pekerja upkeep' : 'total upkeep'} berbeda dengan biaya perawatan di tabel biaya pekerja pada ${U.crossMismatch.map(x => `${monthShort(x.p)} (${rp(x.upkeep)} vs ${rp(x.biaya)})`).slice(0, 3).join(', ')}; samakan sumber pencatatan.`);
   return L.join('\n');
 }
 
@@ -294,8 +337,8 @@ function upkeepTableRows(d) {
   const U = d.upkeepAnalysis;
   if (!U || !U.top.length) return null;
   const jt = v => (v === null || v === undefined ? '-' : fmt(v / 1e6, v && v < 1e6 ? 2 : 1));
-  return U.top.map(t => [t.name, upkeepCategory(t.cat).name, jt(t.cost), U.prev ? jt(t.prev) : '-', jt(t.avg),
-    t.spike ? 'lonjakan, cek input' : t.isNew ? 'baru bulan ini' : t.avg && t.cost > t.avg * 2 ? 'naik > 2× biasanya' : '']);
+  return U.top.map(t => [t.name, upkeepCategory(t.cat).name, jt(t.cost)].concat(U.matAny ? [jt(t.material)] : [], [U.prev ? jt(t.prev) : '-', jt(t.avg),
+    t.spike ? 'lonjakan, cek input' : t.isNew ? 'baru bulan ini' : t.avg && t.cost > t.avg * 2 ? 'naik > 2× biasanya' : '']));
 }
 
 /** Item upkeep bulan laporan untuk kode lama (rekomendasi, status pupuk): [{name, value, pct}]. */

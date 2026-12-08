@@ -312,7 +312,11 @@ const DECK_CONFIG = {
     REV_HA: ['revenue_per_ha', 'revenue_per_ha_idr'],
     COST_HA: ['total_cost_per_ha', 'cost_per_ha_idr'],
     UPKEEP_LABEL: ['Upkeep Cost', 'Upkeep Cost 12 bulan juga'],
-    UPKEEP_HEADER: ['activity_group', 'activity_group (name; cost)', 'activity_group (name; cost; block_name)'],
+    UPKEEP_HEADER: ['activity_group', 'activity_group (name; cost)', 'activity_group (name; cost; block_name)',
+                    'activity_group (name; labor_cost; material_cost; block_name)'],
+    // Template upkeep baru: biaya perawatan = biaya pekerja (labor) + biaya material/bahan (material) per bulan
+    UPKEEP_LABOR: ['labor_cost', 'labor cost', 'biaya pekerja', 'biaya_pekerja'],
+    UPKEEP_MATERIAL: ['material_cost', 'material cost', 'biaya material', 'biaya_material', 'biaya bahan'],
     RAWAT_LABEL: ['Top Mandor Rawat'],
     PANEN_LABEL: ['Top Mandor Panen'],
     MUAT_LABEL: ['Top Mandor Muat'],
