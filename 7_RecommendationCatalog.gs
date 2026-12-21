@@ -24,6 +24,9 @@ const RECO_CATALOG = [
     topics: ['jjg', 'produksi'],
     when: d => { const P = d.blockProd;
       if (P && P.rotasiRows.length >= 3) return { evidence: `${P.rotasiRows.length} blok berproduktivitas rendah karena jarang dipanen, mis. ${P.rotasiRows.slice(0, 3).map(r => `${r.name} ${r.harvestMonths}/${P.nMonths} bln`).join(', ')}`, priority: 'tinggi' };
+      // janjang terjual bulan laporan belum selesai diinput (tonase jauh melebihi janjang × BJR): JJG/ha tampak turun, bukan temuan rotasi
+      const B = typeof yieldBasis === 'function' ? yieldBasis(d) : null;
+      if (B && B.mismatch) return null;
       const g = momSignal(d, d.jjgHa); return g.trend === 'turun'
       ? { evidence: `JJG/ha ${g.text} (${fmt(g.cur, 1)} vs ${fmt(g.prev, 1)})`, priority: 'tinggi' } : null; } },
 
@@ -37,8 +40,8 @@ const RECO_CATALOG = [
         // ringkas: jumlah bulan di bawah standar + bulan terburuk (tanpa memotong kalimat di tengah)
         const m = [...below.text.matchAll(/([A-Z][a-z]+ \d{4}) \(([\d.,]+) kg vs standar Marihat ([\d.,]+) kg\)/g)];
         const worst = m.sort((a, b2) => parseNum(a[2]) / parseNum(a[3]) - parseNum(b2[2]) / parseNum(b2[3]))[0];
-        return { evidence: m.length
-          ? `BJR di bawah standar Marihat pada ${m.length} bulan; terendah ${worst[1]}: ${worst[2]} kg vs ${worst[3]} kg`
+        return { evidence: m.length === 1 ? `BJR ${worst[1]} ${worst[2]} kg, di bawah standar Marihat ${worst[3]} kg`
+          : m.length ? `BJR di bawah standar Marihat pada ${m.length} bulan; terendah ${worst[1]}: ${worst[2]} kg vs ${worst[3]} kg`
           : 'BJR di bawah standar Marihat untuk umur tanamannya', priority: 'tinggi' };
       }
       const g = momSignal(d, d.bjr.length ? d.bjr : d.bjrImplied); return g.trend === 'turun'
@@ -287,6 +290,11 @@ function detectRecommendations(d, topics, detected) {
   RECO_CATALOG.forEach(r => {
     let hit = null;
     try { hit = r.when(d, { detected }); } catch (e) { Logger.log(`Trigger ${r.code} gagal: ${e.message}`); }
+    // bukti yang menyebut bulan tetapi TIDAK menyebut bulan laporan = temuan bulan lalu/lama (hanya pembanding) -> dilewati
+    if (hit && d.reportP && typeof monthsInText === 'function') {
+      const ms = monthsInText(hit.evidence);
+      if (ms.length && !ms.some(p => mkey(p) === mkey(d.reportP))) hit = null;
+    }
     if (hit) out.push({ code: r.code, title: r.title, evidence: hit.evidence, priority: hit.priority, pages: r.topics.map(pageOf).filter(Boolean) });
   });
   const rank = p => (p === 'tinggi' ? 0 : 1);

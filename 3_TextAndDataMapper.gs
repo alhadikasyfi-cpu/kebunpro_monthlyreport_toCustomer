@@ -77,11 +77,14 @@ function monthsInText(s) {
   return out;
 }
 const FINDING_TAG = /ANOMALI|PERLU DICEK|TIDAK KONSISTEN|NEGATIF/;
-/** Baris temuan (bertanda) yang hanya menyebut bulan di luar bulan laporan & bulan sebelumnya. */
+/**
+ * Baris temuan (bertanda) yang TIDAK menyebut bulan laporan: bulan sebelumnya hanya pembanding, jadi temuan yang hanya
+ * menyebut bulan lalu (atau bulan yang lebih lama) bukan temuan bulan ini.
+ */
 function isOldMonthFinding(d, line) {
   if (!FINDING_TAG.test(line) || !focusKeys(d).length) return false;
-  const ms = monthsInText(line);
-  return ms.length > 0 && !ms.some(p => inFocus(d, p));
+  const ms = monthsInText(line), rk = mkey(d.reportP);
+  return ms.length > 0 && !ms.some(p => mkey(p) === rk);
 }
 /** Teks fakta: temuan bulan lama diturunkan menjadi konteks agar tidak dijadikan temuan/rekomendasi. */
 function focusFacts(d, text) {
@@ -947,7 +950,7 @@ function describeBjrAcuan(d) {
   A.forEach(a => {
     const v = valAt(src, a.p);
     if (v === null) return;
-    if (v < a.min * (1 - DECK_CONFIG.THRESHOLDS.BJR_BELOW_ACUAN) && (!focusKeys(d).length || inFocus(d, a.p))) below.push(`${monthLong(a.p)} (${fmt(v, 2)} kg vs standar Marihat ${fmt(a.min, 1)} kg)`);
+    if (v < a.min * (1 - DECK_CONFIG.THRESHOLDS.BJR_BELOW_ACUAN) && (!d.reportP || mkey(a.p) === mkey(d.reportP))) below.push(`${monthLong(a.p)} (${fmt(v, 2)} kg vs standar Marihat ${fmt(a.min, 1)} kg)`);
     else inside.push(a.label);
   });
   const L = [`BJR standar Marihat (${d.landClass}) sesuai umur blok yang dipanen, ditimbang luas: ${A.map(a => `${a.label} ${fmt(a.min, 1)} kg`).join(', ')}.`];

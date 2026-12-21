@@ -209,7 +209,7 @@ function generateCustomerDeck() {
   if (actTopic) {
     const slide = pres.getSlideById(actTopic.pageId);
     if (slide) {
-      slide.replaceAllText('{{slide_title}}', findingActionHeadline(faRows, actTopic.title));
+      slide.replaceAllText('{{slide_title}}', findingActionHeadline(faRows, actTopic.title, data.reportP));
       // Catatan presenter: alasan (mengapa penting) dan detail tindakan yang tidak ditampilkan di slide
       const temuanNotes = (ai && ai.anomaly_notes) ||
         anomalyRows.map((a, i) => `${i + 1}. ${a.finding}: ${a.evidence} ${a.argument} Tindak lanjut: ${a.follow_up}`).join('\n');
@@ -337,6 +337,8 @@ const OWNER_KPIS = {
     if (nw && nw.share > DECK_CONFIG.THRESHOLDS.KPI_NOWEIGHT_PCT) return Object.assign(k, { tone: 'neutral',
       note: `Dari penjualan yang sudah diinput; ${fmt(nw.share, 0)}% janjang belum diinput` });
     if (d.targets && d.targets.yield) return Object.assign(k, vsTarget(v, d.targets.yield, ' ton/ha', f));
+    // pembanding = bulan sebelumnya (fokus bulan laporan vs bulan lalu); rata-rata hanya bila bulan lalu kosong
+    if (s.prev) { const p = kpiDelta(v, s.prev.value); return Object.assign(k, { note: `${arrowPct(p)} vs ${monthShort(s.prev.p)} (${f(s.prev.value)})`, tone: toneOf(p, true) }); }
     if (s.n > 1) { const p = kpiDelta(v, s.avg); return Object.assign(k, { note: `${arrowPct(p)} vs rata-rata ${s.n} bulan (${f(s.avg)})`, tone: toneOf(p, true) }); }
     return Object.assign(k, { note: 'Belum ada bulan pembanding', tone: 'neutral' });
   },
@@ -347,6 +349,8 @@ const OWNER_KPIS = {
     const f = x => fmt(x, 1), v = s.last.value;
     const k = { name: `BJR ${monthShort(s.last.p)}`, value: f(v), unit: 'kg/janjang' };
     if (d.targets && d.targets.bjr) return Object.assign(k, vsTarget(v, d.targets.bjr, ' kg', f));
+    // pembanding = bulan sebelumnya (fokus bulan laporan vs bulan lalu); rata-rata hanya bila bulan lalu kosong
+    if (s.prev) { const p = kpiDelta(v, s.prev.value); return Object.assign(k, { note: `${arrowPct(p)} vs ${monthShort(s.prev.p)} (${f(s.prev.value)} kg)`, tone: toneOf(p, true) }); }
     if (s.n > 1) { const p = kpiDelta(v, s.avg); return Object.assign(k, { note: `${arrowPct(p)} vs rata-rata ${s.n} bulan (${f(s.avg)} kg)`, tone: toneOf(p, true) }); }
     return Object.assign(k, { note: 'Belum ada bulan pembanding', tone: 'neutral' });
   },
@@ -477,7 +481,7 @@ const PILLAR_LABELS = [[/^TBS terjual|^Estimasi produksi/, 'TBS terjual'], [/^Yi
 
 /**
  * Kartu KPI -> bentuk kartu pilar: label singkat tanpa bulan; rupiah ditulis "Rp590,1" + "juta"; catatan pembanding
- * tanpa angka dalam kurung; angka dari bulan sebelum bulan laporan diberi keterangan "Data Sep 26 (Okt 26 belum tercatat)".
+ * tanpa angka dalam kurung; bila angkanya dari bulan sebelum bulan laporan, kartu bernilai "–" dan angka itu jadi pembanding.
  */
 function pillarCard(k, data) {
   const rep = data.reportP ? monthShort(data.reportP) : null;
@@ -491,8 +495,10 @@ function pillarCard(k, data) {
     .replace(/^Dari penjualan yang sudah diinput; (\d+)% janjang belum diinput/, '$1% penjualan belum diinput')
     .replace(/Penjualan (\d+)% janjang belum diinput/, '$1% penjualan belum diinput')
     .replace(/^[▲▼] 0% vs /, 'Setara ');
-  const stale = !!(rep && m && m[1] !== rep);   // angka bulan sebelumnya: catatan netral, bukan hijau/merah
-  if (stale) note = `Data ${m[1]}; ${rep.split(' ')[0]} belum tercatat${note && !/Belum ada bulan pembanding/.test(note) ? ` · ${note}` : ''}`;
+  // Angka dari bulan sebelum bulan laporan TIDAK dijadikan angka utama: kartu menampilkan "–" (bulan laporan belum
+  // tercatat) dan angka bulan sebelumnya hanya sebagai pembanding di catatan.
+  const stale = !!(rep && m && m[1] !== rep);
+  if (stale) { note = `${rep} belum tercatat; ${m[1]}: ${value}${unit ? ` ${unit}` : ''}`; value = '–'; unit = ''; }
   return { name: lab ? lab[1] : String(k.name).replace(/ [A-Z][a-z]{2} \d{2}$/, ''), value, unit, note, tone: stale ? 'neutral' : k.tone || 'neutral' };
 }
 
@@ -553,19 +559,22 @@ function buildCostStructure(d) {
   const co = (d.costOutliers || []).find(x => mkey(x.p) === mkey(p));
   const lst = a => (a.length > 1 ? `${a.slice(0, -1).join(', ')} dan ${a[a.length - 1]}` : a[0] || '');
   // Keterangan di bawah diagram (angka utama sudah tampil di batang dan legenda)
+  // Bulan laporan tanpa biaya pekerja: bulan sebelumnya HANYA pembanding (slide tidak menganalisisnya sebagai bulan ini)
+  const stale = !!(d.reportP && mkey(d.reportP) !== mkey(p));
+  const revRep = d.reportP ? valAt(d.revenueIdr && d.revenueIdr.length ? d.revenueIdr : (d.revenueTotal || []), d.reportP) : null;
   const caption = [
-    d.reportP && mkey(d.reportP) !== mkey(p) ? `Biaya pekerja ${monthLong(d.reportP)} belum tercatat atau tidak wajar; slide ini memakai ${monthLong(p)}.` : '',
     missing.length ? `Biaya ${lst(missing.map(r => r.name.toLowerCase()))} belum diinput, jadi total biaya belum lengkap.` : '',
     co ? `Biaya ${monthLong(co.p)} tidak wajar dan perlu dicek.` : '',
     'Biaya pekerja = upah panen, muat, dan perawatan; belum termasuk pupuk dan bahan.'
   ].filter(Boolean).join(' ');
   const rp = v => (v === null || v === undefined ? '-' : fmtRp(v));
-  const facts = `STRUKTUR BIAYA ${monthLong(p)} (biaya pekerja = upah panen + muat + perawatan, belum termasuk material; pembanding = rata-rata ${before.length} bulan sebelumnya):\n` +
+  const facts = (stale ? `BULAN LAPORAN ${monthLong(d.reportP)}: biaya pekerja BELUM TERCATAT (jangan ditulis Rp0 atau "biaya nol")${revRep === null ? ' dan pendapatan belum tercatat' : ''}. Angka ${monthLong(p)} di bawah HANYA PEMBANDING, bukan bulan yang dianalisis.\n` : '') +
+    `STRUKTUR BIAYA ${monthLong(p)} (biaya pekerja = upah panen + muat + perawatan, belum termasuk material; pembanding = rata-rata ${before.length} bulan sebelumnya):\n` +
     rows.map(r => `- ${r.name}: ${r.missing ? 'BELUM DIINPUT bulan ini' : rp(r.cur)}${r.share !== null && r.kind === 'part' ? ` (${fmt(r.share, 0)}% biaya)` : ''}${r.perKg !== null && r.perKg !== undefined ? `; Rp${fmt(r.perKg, 0)}/kg TBS` : ''}${r.ref !== null && r.ref !== undefined ? `; rata-rata ${rp(r.ref)}` : ''}`).join('\n') +
     (ratio !== null ? `\n- Porsi biaya pekerja terhadap pendapatan: ${fmt(ratio, 0)}%.` : '') +
     (cats.length ? `\n- Rincian perawatan per kelompok: ${cats.map(c => `${c.name} ${fmtRp(c.value)} (${fmt(c.share, 0)}%)`).join('; ')}.` : '') +
     (!perKgOk && ton ? '\n- Rp/kg tidak dihitung: tonase bulan ini belum lengkap karena data penjualan sebagian besar janjang belum diinput.' : '');
-  return { p, refN: before.length, rows, total, revenue, profit, ratio, cats, perKgOk, missing, caption, facts };
+  return { p, refN: before.length, rows, total, revenue, profit, ratio, cats, perKgOk, missing, caption, facts, stale, reportP: d.reportP || null, revRep };
 }
 
 /**
@@ -1303,7 +1312,10 @@ const MAIN_VISUAL = {
     const laba = (d.profit || []).filter(x => x.value !== null && x.value !== undefined).slice(-6);
     if (!cs && laba.length < 2) return null;
     const lab = laba.map(x => `${x.label} ${fmtRpShort(x.value)}`).join(', ');
-    return { draw: b => drawMoneySlide(b, cs, laba),
+    const parts = cs ? cs.rows.filter(r => r.kind === 'part' && r.cur) : [];
+    const insight = cs && cs.stale ? trimToSentence(`Pada ${monthLong(cs.reportP)} belum ada data biaya pekerja${cs.revRep === null ? ' dan pendapatan' : ''}, sehingga laba kotor belum dapat dihitung. ` +
+      `Sebagai pembanding, biaya pekerja ${monthLong(cs.p)} **${fmtRpShort(cs.total)}**${parts.length ? `, terbesar ${parts.sort((a, b2) => b2.cur - a.cur)[0].name.toLowerCase()}` : ''}.`, AI_LIMITS.MAIN_INSIGHT_MAX_CHARS, true) : null;
+    return { draw: b => drawMoneySlide(b, cs, laba), insight,
       desc: 'batang laba kotor 6 bulan terakhir, batang pendapatan bulan laporan = biaya pekerja + laba kotor, dan komposisi biaya pekerja (panen/muat/perawatan)',
       line: `Laba kotor per bulan: ${lab || '-'}.` + (cs ? ` ${cs.facts.replace(/\n/g, ' ')}` : '') };
   },
@@ -1313,8 +1325,8 @@ const MAIN_VISUAL = {
     // Tonase hanya dari penjualan yang sudah diinput: bila sebagian besar belum diinput, BJR tidak ditampilkan dan hasil diberi catatan
     const nw = d.noWeight ? d.noWeight.share : 0, T = DECK_CONFIG.THRESHOLDS;
     s.rows = s.rows.filter(r => !/blok|tanah/i.test(r.label) && !(r.label === 'BJR' && nw > T.BJR_MAX_NOWEIGHT_PCT));
-    s.caption = [d.marihat ? `Produktivitas = yield ${monthShort(d.marihat.month)} di sheet (TBS terjual ÷ luas panen); potensi bulanan = potensi tahunan Marihat ÷ 12.` : '',
-      nw > T.KPI_NOWEIGHT_PCT ? `${fmt(nw, 0)}% janjang penjualannya belum diinput, sehingga hasil tampak lebih rendah.` : '',
+    // tanpa keterangan rumus (masukan owner: tidak perlu dijelaskan); hanya catatan kelengkapan data
+    s.caption = [nw > T.KPI_NOWEIGHT_PCT ? `${fmt(nw, 0)}% janjang penjualannya belum diinput, sehingga hasil tampak lebih rendah.` : '',
       ''].filter(Boolean).join(' ');
     if (!s.rows.some(r => r.cur !== null && r.cur !== undefined)) return null;
     return { summary: s, draw: b => drawCompareRows(b, s), desc: `grafik kesimpulan ${s.desc}`, line: summaryLine(s) };
@@ -1546,6 +1558,7 @@ const MAIN_SUMMARY = {
     const M = d.marihat, S = d.soil;
     if (M) return {
       curLabel: `Realisasi ${monthShort(M.month)}`, refLabel: `Standar Marihat ${M.cls} per bulan (umur yang sama)`,
+        badLabel: `Realisasi ${monthShort(M.month)} di bawah standar`, goodLabel: `Realisasi ${monthShort(M.month)} sesuai/di atas standar`,
       rows: [
         { label: 'Produktivitas', unit: 'ton TBS/ha/bulan', cur: M.realTonHa, ref: M.potMon.ton, f: v => fmt(v, 2), goodUp: true },
         { label: 'BJR', unit: 'kg per janjang', cur: M.realBjr, ref: M.pot.rbt, f: v => fmt(v, 1), goodUp: true },
@@ -1678,7 +1691,7 @@ function dataHeadline(id, d) {
     // Struktur Biaya: porsi biaya pekerja terhadap pendapatan, atau komponen terbesar bila pendapatan belum tercatat
     m_biaya: () => { const cs = buildCostStructure(d); if (!cs) return null;
       const big = cs.rows.filter(r => r.kind === 'part' && r.cur !== null).sort((a, b2) => b2.cur - a.cur)[0], mon = BULAN_PENDEK[cs.p.m];
-      const out = [];
+      const out = cs.stale ? [`Biaya pekerja ${monthLong(cs.reportP)} belum tercatat`, `Biaya pekerja ${monthShort(cs.reportP)} belum tercatat`] : [];
       if (cs.missing.length) out.push(`Biaya ${cs.missing.map(r => r.name.toLowerCase()).join(' dan ')} ${mon} belum diinput`);
       if (cs.ratio !== null) out.push(`Biaya pekerja ${fmt(cs.ratio, 0)}% dari pendapatan ${mon}`, `Biaya pekerja ${fmt(cs.ratio, 0)}% dari pendapatan`);
       out.push(`${big.name} ${fmt(big.share, 0)}% dari biaya pekerja ${mon}`, `Biaya pekerja ${monthShort(cs.p)} ${fmtRpShort(cs.total)}`);
@@ -1771,7 +1784,14 @@ function buildFindingActionRows(actions, anomalies) {
 }
 
 /** Judul slide Temuan dan Tindakan: tindakan prioritas pertama bila muat satu baris. */
-function findingActionHeadline(rows, fallback) {
+function findingActionHeadline(rows, fallback, reportP) {
+  // Judul tetap menyebut BULAN TINDAK LANJUT (bulan setelah bulan laporan), mis. "Temuan dan tindak lanjut bulan Desember 2026"
+  if (reportP) {
+    const n = { y: reportP.m === 11 ? reportP.y + 1 : reportP.y, m: reportP.m === 11 ? 0 : reportP.m + 1 };
+    const t = [`Temuan dan tindak lanjut bulan ${monthLong(n)}`, `Temuan dan tindak lanjut ${monthLong(n)}`]
+      .find(h => h.length <= AI_LIMITS.HEADLINE_MAX_CHARS && titleFits(h));
+    if (t) return t;
+  }
   if (!rows || !rows.length) return fallback;
   const first = String(rows[0].title || '').trim();
   const cands = [first ? `Prioritas: ${first.charAt(0).toLowerCase()}${first.slice(1)}` : '',

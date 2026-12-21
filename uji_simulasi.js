@@ -169,14 +169,14 @@ const kd = run(`({ produksiActual: true, targets: { tbs: 250 }, produksi: [{p:{y
 ctx.kd = kd; const kp = run('computeOwnerKpis(kd)');
 console.log(kp.map(k => `   ${k.name}: ${k.value} ${k.unit} | ${k.note} [${k.tone}]`).join('\n'));
 ok(kp[0].note === 'Target 250 ton · tercapai 94%' && kp[0].tone === 'neutral', 'TBS vs target owner');
-ok(/vs rata-rata 2 bulan/.test(kp[1].note) && kp[1].tone === 'good', 'yield vs rata-rata periode');
-ok(kp[2].name === 'BJR Sep 26' && /▼ 4% vs rata-rata 2 bulan \(6,7 kg\)/.test(kp[2].note) && kp[2].tone === 'bad', 'BJR bulan laporan vs rata-rata periode (tanpa target)');
+ok(/▲ 18% vs Agu 26/.test(kp[1].note) && kp[1].tone === 'good', 'yield bulan laporan vs bulan lalu');
+ok(kp[2].name === 'BJR Sep 26' && /▼ 9% vs Agu 26 \(7,0 kg\)/.test(kp[2].note) && kp[2].tone === 'bad', 'BJR bulan laporan vs bulan lalu (tanpa target)');
 ok(/▲ 31% vs Agu 26/.test(kp[3].note), 'pendapatan vs bulan lalu');
 ok(kp[5].name === 'Belum tercatat terjual Sep 26' && kp[5].value === '1.500' && /^20% dari dipanen ≈ .*· Agu 26: 900 jjg \(12%\)$/.test(kp[5].note) && kp[5].tone === 'bad' && !/9\.256|>1 bln|kumulatif/.test(JSON.stringify(kp[5])), `alur panen BULAN LAPORAN saja (bukan kumulatif) vs bulan lalu: ${kp[5].name} ${kp[5].value} | ${kp[5].note}`);
 run('kd.targets = { tbs: null, yield: null, bjr: null, revenue: null }');
 const kn = run('computeOwnerKpis(kd)');
 console.log(kn.slice(0, 4).map(k => `   ${k.name}: ${k.value} ${k.unit} | ${k.note} [${k.tone}]`).join('\n'));
-ok(/vs Agu 26/.test(kn[0].note) && /vs rata-rata/.test(kn[1].note) && /vs rata-rata/.test(kn[2].note) && /vs Agu 26/.test(kn[3].note), 'tanpa target: bulan lalu (TBS, pendapatan) & rata-rata (yield, BJR)');
+ok(/vs Agu 26/.test(kn[0].note) && /vs Agu 26/.test(kn[1].note) && /vs Agu 26/.test(kn[2].note) && /vs Agu 26/.test(kn[3].note), 'tanpa target: semua KPI dibanding bulan lalu');
 run('kd.targets = { tbs: 250 }');
 // gambar slide agenda, KPI, rekomendasi (permintaan Slides API saja)
 run('RUN_WARNINGS = []');
@@ -206,7 +206,7 @@ ok(fa.length === 3 && fa[0].finding === 'Temuan A' && fa[1].finding === 'Anomali
    run(`findingActionHeadline([{title:'Isi alasan janjang pulangan'}], 'x')`) === 'Prioritas: isi alasan janjang pulangan',
   'baris temuan → tindakan dipasangkan (bukti tindakan, anomali satu slide, anomali sisa) dan judul memakai prioritas pertama');
 const kreq = run(`(function(){ const b = new SlideBatch('pg','kpi'); drawKpiCards(b, computeOwnerKpis(kd), 160); return JSON.stringify(b.req); })()`);
-ok(/vs rata-rata 2 bulan/.test(kreq), 'kartu KPI menampilkan pembanding');
+ok(/vs Agu 26/.test(kreq), 'kartu KPI menampilkan pembanding');
 const agf = run('fallbackAgenda(plan)');
 ok(agf.items.map(i => i.title).join('|') === 'Kinerja Bulan Ini|Uang dan Hasil Kebun|Blok, Perawatan, dan Pupuk|Alur Janjang dan Produktivitas Tim|Temuan dan Tindakan|Lampiran' &&
    agf.items[0].pages[0] === 3 && agf.items[1].pages[0] === 4 && agf.items[5].pages[0] === plan.dividerPage && agf.items.length <= 6 && agf.outcomes.length === 3, `agenda tetap: ${agf.items.map(i => `${i.title} (hlm ${i.pages[0]})`).join(', ')}`);
@@ -692,7 +692,7 @@ ok(pgTN.length === 1 && pgTN[0].pageCount === 3 && pgTN[0].conts.length === 2 &&
 const rtN = run2('JSON.stringify(buildRecordTeam(D2).inputs.map(r => r.label))');
 ok(/Panen tercatat dimuat/.test(rtN) && /Penjualan diinput/.test(rtN) && !/RKH/.test(rtN), `slide Pencatatan & Tim: indikator input ${rtN} (RKH tidak tampil karena tidak dipakai)`);
 const brqN = run2(`(function(){ RUN_WARNINGS = []; const b = new SlideBatch('pg','bk'); MAIN_VISUAL.m_blok(D2).draw(b); return { req: JSON.stringify(b.req), w: RUN_WARNINGS.slice(), texts: b.texts }; })()`);
-ok(/luas blok di bawah 60% standar janjang/.test(brqN.req) && /A1/.test(brqN.req) && /Prioritas uji daun & tanah/.test(brqN.req) && !brqN.w.length &&
+ok(/luas blok di bawah 60% standar janjang/.test(brqN.req) && /A1/.test(brqN.req) && /Blok A1/.test(brqN.req) && /Tindak lanjut/.test(brqN.req) && /uji daun & tanah/.test(brqN.req) && !brqN.w.length &&
    brqN.texts.every(t => t.y + t.h <= CSA.top + CSA.height + 1), 'slide Blok Prioritas tergambar: ringkasan luas di bawah standar + batang capaian blok prioritas dengan tindak lanjut');
 // Tabel panjang dipaskan: huruf diperkecil / baris dikurangi agar tidak melewati footer; baris kesimpulan tetap ada
 const longRowsT = Array.from({ length: 9 }, (_, i) => ['Blok ' + i, 'teks panjang '.repeat(8), '1', 'catatan yang panjang sekali '.repeat(4)]).concat([['Kesimpulan', 'x', 'y', 'z']]);
@@ -814,11 +814,11 @@ ok(UG0.split && !UG0.mat && /Biaya material \(kolom material_cost\) bernilai 0 d
 const MT = run2(`monthsInText('Terjual Feb/Jul/Okt 26 beda; Mei 2026 naik; Des 25 rugi; Juni 2026; 26 jjg').map(mkey).join()`);
 ok(MT === '2026-4,2026-5,2026-1,2026-6,2026-9,2025-11', `bulan di teks terbaca (Feb/Jul/Okt 26, Mei 2026, Des 25, Juni 2026): ${MT}`);
 const FO = run2(`(function(){ const d = { reportP: { y: 2026, m: 10 } };
-  return [isOldMonthFinding(d, 'PERLU DICEK: biaya Pembabatan Mei 2026 Rp178 juta'), isOldMonthFinding(d, 'TIDAK KONSISTEN: janjang terjual Okt 26 alur 100 vs 120'),
+  return [isOldMonthFinding(d, 'PERLU DICEK: biaya Pembabatan Mei 2026 Rp178 juta'), isOldMonthFinding(d, 'TIDAK KONSISTEN: janjang terjual Nov 26 alur 100 vs 120 (Okt 26 sama)'),
           isOldMonthFinding(d, 'Rugi pada Mei 2026.'), isOldMonthFinding(d, 'PERLU DICEK: BJR di bawah standar'),
-          focusFacts(d, 'a\\nPERLU DICEK: biaya Pembabatan Mei 2026 Rp178 juta\\nb')]; })()`);
-ok(FO[0] === true && FO[1] === false && FO[2] === false && FO[3] === false && /^a\n- Konteks bulan lama \(BUKAN temuan.*\): biaya Pembabatan Mei 2026/.test(FO[4]) && !/PERLU DICEK/.test(FO[4]),
-  'temuan yang hanya menyebut bulan lama diturunkan jadi konteks; temuan bulan laporan/bulan lalu tetap');
+          focusFacts(d, 'a\\nPERLU DICEK: biaya Pembabatan Mei 2026 Rp178 juta\\nb'), isOldMonthFinding(d, 'PERLU DICEK: BJR di bawah standar pada Oktober 2026 (19,94 kg vs 27,5 kg)')]; })()`);
+ok(FO[0] === true && FO[1] === false && FO[2] === false && FO[3] === false && /^a\n- Konteks bulan lama \(BUKAN temuan.*\): biaya Pembabatan Mei 2026/.test(FO[4]) && !/PERLU DICEK/.test(FO[4]) && FO[5] === true,
+  'temuan yang tidak menyebut bulan laporan (hanya bulan lalu/lama) diturunkan jadi konteks; temuan bulan laporan tetap');
 ctx2.dUpF = Object.assign({}, ctx2.dUp, { reportP: { y: 2026, m: 8 } });
 const UF1 = run2('describeUpkeepMonthly(dUpF)'), R25F = run2(`RECO_CATALOG.find(r => r.code === 'R25').when(dUpF)`);
 ok(!/PERLU DICEK: biaya Pembabatan/.test(UF1) && /Catatan \(bukan temuan\): biaya Jun 26/.test(UF1) && /TIDAK KONSISTEN: .* Agu 26/.test(UF1) && R25F && /Agu 26/.test(R25F.evidence) && !/Pembabatan|Jun/.test(R25F.evidence),
@@ -855,5 +855,38 @@ const TE = run2(`fallbackActionsFromCatalog([{ code: 'R04', priority: 'tinggi', 
   { code: 'R23', priority: 'tinggi', evidence: 'indikasi kurang pupuk: hasil 36% dari standar Marihat dan BJR 42% dari standar; mulai dari blok A08, A07, A06' }]).map(a => a.evidence)`);
 ok(TE[0] === 'produktivitas November 2026 0,77 t/ha, baru 36% dari standar Marihat S3 per bulan (2,11)' &&
    TE[1] === 'indikasi kurang pupuk: hasil 36% dari standar Marihat dan BJR 42% dari standar', `bukti dipotong per klausa: ${JSON.stringify(TE)}`);
+
+// Masukan deck Wieyanto: bulan laporan = November, Oktober hanya pembanding
+const WY = run2(`(function(){ const pm = m => ({ y: 2026, m }), mk = (a, b) => [{ p: pm(9), label: 'Okt 26', value: a }, { p: pm(10), label: 'Nov 26', value: b }];
+  const d = { reportP: pm(10), yield: mk(1.09, 1.16), produksi: mk(426.5, 392.58), bjr: mk(21.18, 21.42), saleJjg: mk(21392, 4316),
+    flow: { cur: { p: pm(10), stages: [{ name: 'Dipanen', total: 19202 }, { name: 'Dimuat', total: 4143 }, { name: 'Terjual', total: 4316 }] } } };
+  const pc = pillarCard({ name: 'Biaya perawatan Okt 26', value: '1,1', unit: 'juta Rp', note: '▲ 5% vs Sep 26', tone: 'bad' }, d);
+  return { sum: fallbackSummary(d), pc, head: findingActionHeadline([{ title: 'Input panen, muat, dan jual setiap hari' }], 'x', pm(10)),
+           headDes: findingActionHeadline([], 'x', pm(11)) }; })()`);
+ok(/^Pada November 2026 yield \*\*1,16 ton\/ha\*\* \(Oktober 2026 1,09 ton\/ha\), dihitung dari 392,6 ton TBS terjual\. Dari 19\.202 janjang dipanen, 4\.316 janjang tercatat terjual dan 14\.886 janjang \(78%\) belum tercatat terjual\./.test(WY.sum) &&
+   /setara ±18\.328 janjang .*belum selesai diinput/.test(WY.sum) && !/rata-rata/.test(WY.sum), `ringkasan: yield bulan laporan dari berapa janjang (terjual/belum/dipanen), pembanding bulan lalu: ${WY.sum}`);
+ok(WY.pc.value === '–' && /^Nov 26 belum tercatat; Okt 26: Rp1,1 juta$/.test(WY.pc.note) && WY.pc.tone === 'neutral', `kartu pilar: angka Oktober hanya pembanding, bukan angka utama: ${JSON.stringify(WY.pc)}`);
+ok(WY.head === 'Temuan dan tindak lanjut bulan Desember 2026' && WY.headDes === 'Temuan dan tindak lanjut bulan Januari 2027', `judul slide temuan menyebut bulan tindak lanjut: ${WY.head} / ${WY.headDes}`);
+const WC = run2(`(function(){ const pm = m => ({ y: 2026, m }), mk = (a, b) => [{ p: pm(9), label: 'Okt 26', value: a }, { p: pm(10), label: 'Nov 26', value: b }];
+  const d = { reportP: pm(10), costTotal: mk(17740615, 0), costHarvest: mk(16660615, 0), costLoad: [], costUpkeep: mk(1080000, 0), revenueTotal: mk(null, null), profit: [], produksi: mk(426, 392) };
+  const cs = buildCostStructure(d), V = MAIN_VISUAL.m_uang(d), b = new SlideBatch('pg', 'u'); V.draw(b);
+  return { stale: cs.stale, facts: cs.facts, insight: V.insight, req: JSON.stringify(b.req) }; })()`);
+ok(WC.stale && /^BULAN LAPORAN November 2026: biaya pekerja BELUM TERCATAT/.test(WC.facts) && /^Pada November 2026 belum ada data biaya pekerja dan pendapatan/.test(WC.insight) &&
+   /Pembanding: Oktober 2026/.test(WC.req) && !/slide ini memakai/.test(WC.req) && !/Rp0/.test(WC.req + WC.insight),
+  'biaya pekerja bulan laporan kosong: dinyatakan belum tercatat, Oktober hanya pembanding (tanpa diagram, tanpa Rp0)');
+const WL = run2(`(function(){ const b = new SlideBatch('pg', 'c'); drawCompareRows(b, { curLabel: 'Realisasi Nov 26', refLabel: 'Standar Marihat S3 per bulan', badLabel: 'Realisasi Nov 26 di bawah standar',
+  rows: [{ label: 'BJR', cur: 20, ref: 30.7, goodUp: true }], caption: '' }); return JSON.stringify(b.req); })()`);
+ok(/Realisasi Nov 26 di bawah standar/.test(WL) && !/"Realisasi Nov 26"/.test(WL), 'legenda grafik menjelaskan batang merah (di bawah standar), bukan hanya warna abu-abu/hijau');
+const WB = run2(`[blockSlideNote({ cat: 'tua', age: 27, ach: 0.01 }), blockSlideNote({ cat: 'baik', ach: 0.75 })]`);
+ok(WB[0] === 'Kandidat peremajaan (umur 27 th); cek luas tercatat' && WB[1] === 'Di bawah standar: pantau bulan depan', `tindak lanjut blok ditulis jelas: ${JSON.stringify(WB)}`);
+
+const WR = run2(`(function(){ const d = { reportP: { y: 2026, m: 10 } };
+  const r02 = RECO_CATALOG.find(r => r.code === 'R02').when(d, { detected: [{ text: 'PERLU DICEK: BJR di bawah standar Marihat untuk acuan umur tanaman pada November 2026 (5,85 kg vs standar Marihat 14,1 kg).' }] });
+  RECO_CATALOG.push({ code: 'RX1', title: 'x', action: '', signals: '', topics: [], when: () => ({ evidence: 'Okt 26: 19.715 jjg vs Sep 26', priority: 'tinggi' }) },
+                    { code: 'RX2', title: 'y', action: '', signals: '', topics: [], when: () => ({ evidence: 'Nov 26 turun vs Okt 26', priority: 'tinggi' }) });
+  const codes = detectRecommendations(d, [], []).map(r => r.code); RECO_CATALOG.splice(-2, 2);
+  return [r02.evidence, codes.indexOf('RX1') < 0 && codes.indexOf('RX2') >= 0]; })()`);
+ok(WR[0] === 'BJR November 2026 5,85 kg, di bawah standar Marihat 14,1 kg' && WR[1] === true,
+  `rekomendasi yang buktinya hanya bulan lalu (pembanding) dilewati; bukti bulan laporan tetap: ${WR[0]}`);
 
 console.log(process.exitCode ? '\nADA YANG GAGAL' : '\nSEMUA UJI LOLOS');

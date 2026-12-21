@@ -695,6 +695,21 @@ function drawMoneySlide(b, cs, laba) {
     });
     return ly - (yy + 24);   // tinggi tambahan bila legenda dua baris
   };
+  // Bulan laporan belum punya biaya pekerja: nyatakan terus terang; bulan sebelumnya hanya pembanding (tanpa diagram)
+  if (cs.stale) {
+    const rl = monthLong(cs.reportP);
+    b.text(`Pada ${rl} belum ada data biaya pekerja${cs.revRep === null ? ' dan pendapatan' : ''}, sehingga laba kotor belum dapat dihitung.`,
+      A.left, y, A.width, 34, { size: T.BODY, weight: W.STRONG, color: C.DANGER, align: 'START', valign: 'TOP', lineSpacing: 120, noGroup: true });
+    y += 44;
+    const parts = cs.rows.filter(r => r.kind === 'part' && r.cur);
+    head(`Pembanding: ${mon}`, y);
+    const lines = [`Biaya pekerja tercatat ${fmtRpShort(cs.total)}${parts.length ? ` (${parts.map(r => `${r.name.toLowerCase()} ${fmtRpShort(r.cur)}`).join(', ')})` : ''}.`,
+      cs.revenue ? `Pendapatan ${fmtRpShort(cs.revenue)}.` : `Pendapatan ${mon} juga belum tercatat.`];
+    b.text(lines.join(' '), A.left, y + 18, A.width, 34, { size: T.BODY, color: C.INK, align: 'START', valign: 'TOP', lineSpacing: 120, noGroup: true });
+    y += 18 + 44;
+    b.text('Biaya pekerja = upah panen, muat, dan perawatan; belum termasuk pupuk dan bahan.', A.left, y, A.width, 14, { size: T.CAPTION, color: C.MUTED, align: 'START', valign: 'TOP', noGroup: true });
+    return;
+  }
   if (cs.revenue && cs.profit !== null && cs.revenue > 0) {
     head(`Pendapatan ${mon}: ${fmtRpShort(cs.revenue)}`, y);
     y += 18 + 44 + bar([{ name: 'Biaya pekerja', v: cs.total, color: C.WARNING }, { name: cs.profit >= 0 ? 'Laba kotor' : 'Rugi', v: Math.max(0, cs.profit), color: cs.profit >= 0 ? C.GREEN : C.DANGER }], y + 18);
@@ -731,19 +746,22 @@ function drawBlockPriority(b, P) {
   // 2. Blok prioritas
   const rows = blockFocusRows(P), top = A.top + 58;
   b.text(P.priority.length ? 'Blok prioritas: janjang/ha/tahun dibanding standar umurnya' : 'Blok dengan capaian terendah (semua di atas standar)', A.left, top, A.width, 14, { size: T.BODY, weight: W.HEAVY, color: C.INK, align: 'START', valign: 'TOP', noGroup: true, nowrap: true });
-  const labW = 112, noteW = 128, pctW = 36, barX = A.left + labW, barW = A.width - labW - noteW - pctW;
-  const rowH = Math.min(36, (A.top + A.height - top - 34) / Math.max(1, rows.length)), y0 = top + 22, maxA = 1.2;
+  const labW = 84, noteW = 168, pctW = 36, barX = A.left + labW, barW = A.width - labW - noteW - pctW;
+  const rowH = Math.min(36, (A.top + A.height - top - 44) / Math.max(1, rows.length)), y0 = top + 32, maxA = 1.2;
   const x100 = barX + barW * (1 / maxA);
   b.line(x100, y0 - 4, x100, y0 + rowH * rows.length - 4, C.MUTED, 0.75, true);
   b.label('standar', x100, y0 + rowH * rows.length - 2, 50, { size: T.CAPTION - 0.5, color: C.MUTED });
+  // Judul kolom kanan: capaian (% dari standar) dan tindak lanjut blok
+  b.text('Capaian', barX + barW + 4, y0 - 12, pctW + 10, 10, { size: T.CAPTION - 0.5, weight: W.HEAVY, color: C.MUTED, align: 'START', valign: 'TOP', noGroup: true, nowrap: true });
+  b.text('Tindak lanjut', barX + barW + pctW + 8, y0 - 12, noteW - 8, 10, { size: T.CAPTION - 0.5, weight: W.HEAVY, color: C.MUTED, align: 'START', valign: 'TOP', noGroup: true, nowrap: true });
   rows.forEach((r, i) => {
     const y = y0 + i * rowH;
-    b.text(r.name, A.left, y, labW - 6, 14, { size: T.BODY, weight: W.HEAVY, color: C.INK, align: 'START', valign: 'TOP', noGroup: true, nowrap: true });
+    b.text(`Blok ${r.name}`, A.left, y, labW - 6, 14, { size: T.BODY, weight: W.HEAVY, color: C.INK, align: 'START', valign: 'TOP', noGroup: true, nowrap: true });
     b.text(`${fmt(r.ha, 1)} ha · ${r.age} th`, A.left, y + 14, labW - 6, 12, { size: T.CAPTION, color: C.MUTED, align: 'START', valign: 'TOP', noGroup: true, nowrap: true });
     const w = Math.max(2, barW * Math.min(maxA, r.ach) / maxA);
     b.rect(barX, y + 5, w, 14, r.ach < lowLim ? C.DANGER : C.WARNING);
     b.text(`${fmt(r.ach * 100, 0)}%`, barX + barW + 4, y + 3, pctW, 16, { size: T.BODY, weight: W.HEAVY, color: r.ach < lowLim ? C.DANGER : C.INK, align: 'START', valign: 'MIDDLE', noGroup: true, nowrap: true });
-    b.text(blockShortNote(r), barX + barW + pctW + 4, y + 3, noteW - 4, 16, { size: T.CAPTION, weight: W.STRONG, color: C.INK, align: 'START', valign: 'MIDDLE', noGroup: true, nowrap: true });
+    b.text(blockSlideNote(r), barX + barW + pctW + 8, y, noteW - 8, Math.max(16, rowH - 6), { size: T.CAPTION, weight: W.STRONG, color: C.INK, align: 'START', valign: 'MIDDLE', lineSpacing: 110, noGroup: true });
   });
 }
 
@@ -986,16 +1004,29 @@ function drawCompareRows(b, s) {
   const C = DECK_CONFIG.COLOR, A = DECK_CONFIG.LAYOUT.CONTENT, T = DECK_CONFIG.TYPE, W = DECK_CONFIG.WEIGHT;
   const rows = (s.rows || []).filter(r => r.cur !== null && r.cur !== undefined).slice(0, 4);
   if (!rows.length) return;
-  // Legenda: warna selalu disertai kata
-  const legY = A.top + 2;
-  b.rect(A.left, legY + 3, 10, 8, C.GREEN);
-  b.label(s.curLabel, A.left + 14, legY, estWidth(s.curLabel, T.CAPTION) + 16, { align: 'START', color: C.INK, weight: W.STRONG });
-  const lx2 = A.left + 14 + estWidth(s.curLabel, T.CAPTION) + 26;
-  b.rect(lx2, legY + 3, 10, 8, C.NEUTRAL);
-  b.label(s.refLabel, lx2 + 14, legY, estWidth(s.refLabel, T.CAPTION) + 16, { align: 'START', color: C.MUTED });
+  // Warna batang realisasi per baris: merah bila lebih buruk dari pembanding, hijau bila tidak
+  const colorOf = r => {
+    const hasRef = r.ref !== null && r.ref !== undefined;
+    const delta = hasRef && r.ref ? ((r.cur - r.ref) / Math.abs(r.ref)) * 100 : null;
+    const good = delta === null || r.goodUp === null || r.goodUp === undefined || Math.abs(delta) < 1 ? null : (delta > 0) === r.goodUp;
+    return r.cur < 0 || good === false ? C.DANGER : C.GREEN;
+  };
+  // Legenda: SETIAP warna yang tampil punya keterangan (hijau, merah, abu-abu)
+  const legY = A.top + 2, used = rows.map(colorOf);
+  const leg = [used.indexOf(C.GREEN) >= 0 ? [C.GREEN, s.goodLabel && used.indexOf(C.DANGER) >= 0 ? s.goodLabel : s.curLabel, C.INK, W.STRONG] : null,
+    used.indexOf(C.DANGER) >= 0 ? [C.DANGER, s.badLabel || 'Lebih buruk dari pembanding', C.DANGER, W.STRONG] : null,
+    rows.some(r => r.ref !== null && r.ref !== undefined) ? [C.NEUTRAL, s.refLabel, C.MUTED, W.BODY] : null].filter(Boolean);
+  let lx = A.left, ly = legY;
+  leg.forEach(([col, lab, tc, wt]) => {
+    const lw = estWidth(lab, T.CAPTION, wt === W.STRONG) + 16;
+    if (lx > A.left && lx + 14 + lw > A.left + A.width) { lx = A.left; ly += 14; }   // tidak muat: baris berikutnya
+    b.rect(lx, ly + 3, 10, 8, col);
+    b.label(lab, lx + 14, ly, Math.min(lw, A.left + A.width - lx - 14), { align: 'START', color: tc, weight: wt });
+    lx += 14 + lw + 6;
+  });
 
   const capH = s.caption ? estLines(s.caption, T.CAPTION, A.width) * T.CAPTION * 1.4 + 6 : 0;
-  const top = A.top + 22, avail = A.top + A.height - capH - top;
+  const top = ly + 20, avail = A.top + A.height - capH - top;
   const rowH = Math.min(72, avail / rows.length);
   const labelW = 128, deltaW = 62, valW = 70;
   const x0 = A.left + labelW, barMax = A.width - labelW - deltaW - valW;

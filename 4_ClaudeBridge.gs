@@ -201,7 +201,7 @@ function buildClaudePacket(data, plan) {
   const body = focusTxt(`
 PROFIL: kebun ${data.title}${data.location ? `, lokasi ${data.location}` : ' (lokasi tidak dicatat)'}; data ${scope}, ${data.months} bulan${data.currentMonthIncluded ? '' : ' lengkap'}${data.partialMonth ? ` (${data.partialMonth} bulan berjalan, tidak dianalisis)` : ''}${data.currentMonthIncluded ? ` (${monthLong(data.currentMonthIncluded.p)} masih berjalan, data s.d. tanggal ${data.currentMonthIncluded.day}; ikut dianalisis, angkanya masih bisa bertambah)` : ''}${data.reportP ? ` BULAN LAPORAN: ${monthLong(data.reportP)} (pakai bulan ini di judul, KPI, dan ringkasan; bila suatu angka belum tercatat di bulan ini, sebutkan terus terang). FOKUS TEMUAN & TINDAKAN: hanya bulan laporan dibanding bulan sebelumnya; bulan yang lebih lama hanya konteks (pencatatannya bisa belum rapi), jangan dijadikan temuan atau rekomendasi.` : ''}${data.snapshot ? `
 MODE RINGKASAN: data kurang dari ${DECK_CONFIG.MIN_MONTHS_FOR_TREND} bulan. JANGAN menyimpulkan tren naik/turun; fokus pada kondisi saat ini, perbandingan dengan acuan umur tanaman, dan kelengkapan data. Pilih trend "data kurang".` : ''}
-ASAL TONASE: janjang ${DECK_CONFIG.TONASE_BASIS === 'terjual' ? 'TERJUAL' : 'DIPANEN'} (pakai penjelasan yang sesuai di panduan, bagian pengetahuan agronomi).
+${yieldBasisText(data) ? `BASIS YIELD BULAN LAPORAN (wajib dipakai saat executive_summary menyebut yield): ${yieldBasisText(data)}\n` : ''}ASAL TONASE: janjang ${DECK_CONFIG.TONASE_BASIS === 'terjual' ? 'TERJUAL' : 'DIPANEN'} (pakai penjelasan yang sesuai di panduan, bagian pengetahuan agronomi).
 
 BATAS KARAKTER (kelebihan dipotong script): judul ≤ ${AI_LIMITS.HEADLINE_MAX_CHARS}; judul agenda ≤ ${AI_LIMITS.AGENDA_TITLE}; deskripsi agenda ≤ ${AI_LIMITS.AGENDA_DESC}; hasil yang dituju ≤ ${AI_LIMITS.OUTCOME_MAX_CHARS}; insight slide lampiran ≤ ${AI_LIMITS.INSIGHT_MAX_CHARS} (30–45 kata); insight ringkasan ≤ ${AI_LIMITS.MAIN_INSIGHT_MAX_CHARS}; executive_summary ≤ ${AI_LIMITS.SUMMARY_MAX_CHARS}; bridge ≤ ${AI_LIMITS.BRIDGE_MAX_CHARS}; speaker_notes ≤ ${AI_LIMITS.NOTES_MAX_CHARS}; detail rekomendasi ≤ ${AI_LIMITS.ACTION_DETAIL}; custom_title ≤ ${AI_LIMITS.ACTION_TITLE}.
 
@@ -500,14 +500,53 @@ function normalizeAiAnswer(out, plan) {
 /* Fallback berbasis data (dipakai bila jawaban Claude tidak ada)             */
 /* ------------------------------------------------------------------------- */
 
+/**
+ * Dasar yield BULAN LAPORAN: tonase TBS terjual, janjang dipanen, janjang tercatat terjual, dan yang belum tercatat.
+ * Bila tonase lebih dari 2× janjang terjual × BJR, jumlah janjang terjual kemungkinan belum selesai diinput.
+ * -> {p, prevP, y, yPrev, ton, harvested, sold, gap, gapPct, bjr, implied, mismatch} | null
+ */
+function yieldBasis(d) {
+  const p = d.reportP;
+  if (!p) return null;
+  const prevP = { y: p.m === 0 ? p.y - 1 : p.y, m: p.m === 0 ? 11 : p.m - 1 };
+  const at = (s, q) => { const v = valAt(s || [], q); return v === null || v === undefined ? null : v; };
+  const y = at(d.yield, p);
+  if (y === null) return null;
+  const F = d.flow && d.flow.cur && mkey(d.flow.cur.p) === mkey(p) ? d.flow.cur : null;
+  const stage = n => { const st = F && (F.stages || []).find(x => x.name === n); return st ? st.total : null; };
+  const harvested = stage('Dipanen'), sold = stage('Terjual') !== null ? stage('Terjual') : at(d.saleJjg, p);
+  const ton = at(d.produksi, p), bjr = at(d.bjr, p);
+  const implied = ton && bjr ? (ton * 1000) / bjr : null;
+  const gap = harvested !== null && sold !== null ? harvested - sold : null;
+  return { p, prevP, y, yPrev: at(d.yield, prevP), ton, harvested, sold, gap, gapPct: gap !== null && harvested ? (gap / harvested) * 100 : null,
+           bjr, implied, mismatch: !!(implied && sold !== null && sold < implied * 0.5) };   // tonase/janjang > 2× BJR: janjang terjual jelas belum lengkap
+}
+
+/** Kalimat dasar yield bulan laporan (dipakai ringkasan cadangan dan paket Claude). */
+function yieldBasisText(d) {
+  const B = yieldBasis(d);
+  if (!B) return '';
+  const mon = monthLong(B.p);
+  let t = `Pada ${mon} yield **${fmt(B.y, 2)} ton/ha**${B.yPrev !== null ? ` (${monthLong(B.prevP)} ${fmt(B.yPrev, 2)} ton/ha)` : ''}` +
+    `${B.ton ? `, dihitung dari ${fmt(B.ton, 1)} ton TBS terjual` : ''}.`;
+  if (B.harvested !== null && B.sold !== null) {
+    t += ` Dari ${fmt(B.harvested, 0)} janjang dipanen, ${fmt(B.sold, 0)} janjang tercatat terjual` +
+      (B.gap > 0 ? ` dan ${fmt(B.gap, 0)} janjang (${fmt(B.gapPct, 0)}%) belum tercatat terjual.` : '.');
+  } else if (B.sold !== null) t += ` Janjang tercatat terjual ${fmt(B.sold, 0)} janjang.`;
+  if (B.mismatch) t += ` Tonase ${fmt(B.ton, 1)} ton setara ±${fmt(B.implied, 0)} janjang (BJR ${fmt(B.bjr, 1)} kg), sehingga jumlah janjang terjual kemungkinan belum selesai diinput.`;
+  return t;
+}
+
 function fallbackSummary(data) {
-  // paragraf pembuka 2–4 baris: temuan utama + satu angka kunci tebal (**...**)
+  // paragraf pembuka: BULAN LAPORAN dibanding bulan sebelumnya, dengan dasar yield (janjang dipanen/terjual) + satu angka tebal
+  const basis = yieldBasisText(data);
+  if (basis) return trimToSentence(basis, AI_LIMITS.SUMMARY_MAX_CHARS, true);
   const y = seriesStats(data.yield);
   const scope = data.dataPeriod ? ` periode ${data.dataPeriod}` : '';
   let s = `Laporan ini merangkum kinerja kebun ${data.title}${scope}.`;
-  if (y) s += ` Yield rata-rata **${fmt(y.avg, 2)} ton/ha** per bulan, tertinggi ${fmt(y.max.value, 2)} ton/ha pada ${monthLong(y.max.p)} dan terendah ${fmt(y.min.value, 2)} ton/ha pada ${monthLong(y.min.p)}.`;
-  const fc = data.flow && data.flow.cur;
-  if (fc && fc.gapJjg > 0 && fc.gapPct >= DECK_CONFIG.THRESHOLDS.FLOW_LOSS_PCT) s += ` Sebanyak ${fmt(fc.gapJjg, 0)} janjang (${fmt(fc.gapPct, 0)}%) dari panen ${monthLong(fc.p)} belum tercatat terjual di bulan itu${fc.gapRp ? ` (±${fmtRp(fc.gapRp)})` : ''}; sebagian besar karena data belum diinput.`;
+  // bulan laporan tanpa yield: dinyatakan belum tercatat; bulan terakhir yang tercatat hanya pembanding
+  if (y && data.reportP && mkey(y.last.p) !== mkey(data.reportP)) s += ` Yield ${monthLong(data.reportP)} belum tercatat; sebagai pembanding, ${monthLong(y.last.p)} **${fmt(y.last.value, 2)} ton/ha**.`;
+  else if (y) s += ` Yield ${monthLong(y.last.p)} **${fmt(y.last.value, 2)} ton/ha**${y.prev ? ` (${monthLong(y.prev.p)} ${fmt(y.prev.value, 2)} ton/ha)` : ''}.`;
   return trimToSentence(s, AI_LIMITS.SUMMARY_MAX_CHARS, true);
 }
 

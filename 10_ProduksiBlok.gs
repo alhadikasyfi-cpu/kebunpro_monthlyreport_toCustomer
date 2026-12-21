@@ -169,6 +169,20 @@ function blockShortNote(r) {
     (r.ach < T.BLOCK_VERY_LOW_ACH && r.cat !== 'cek' ? '; cek luas' : '');
 }
 
+/** Tindak lanjut blok untuk slide Blok Prioritas: kalimat utuh (maks. 2 baris) agar owner langsung paham maksudnya. */
+function blockSlideNote(r) {
+  const T = DECK_CONFIG.THRESHOLDS;
+  if (r.ach === null) return 'Umur blok belum tercatat';
+  const base = {
+    tua: `Kandidat peremajaan (umur ${r.age} th)`,
+    hara: 'Rutin dipanen, janjang rendah: uji daun & tanah',
+    rotasi: 'Panen tidak teratur: cek rotasi panen',
+    pantau: 'Di bawah standar: pantau bulan depan',
+    cek: 'Jauh di atas standar: cek luas/nama blok'
+  }[r.cat] || (r.cat === 'baik' && r.ach < 1 ? 'Di bawah standar: pantau bulan depan' : 'Sesuai standar');
+  return base + (r.ach < T.BLOCK_VERY_LOW_ACH && r.cat !== 'cek' ? '; cek luas tercatat' : '');
+}
+
 /**
  * Tabel SEMUA blok untuk lampiran (berlanjut ke beberapa slide bila panjang): blok dengan selisih janjang terbesar dari
  * standar di atas, lalu blok lain dari capaian terendah. Ton/ha dan BJR blok tampil bila tonase per blok dicatat.
