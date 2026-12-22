@@ -434,19 +434,44 @@ function computeOwnerKpis(data) {
  *   PERAWATAN (berapa biaya perawatan, untuk pekerjaan apa) · PRODUKTIVITAS (hasil per ha, dibanding standar umurnya)
  * slots: tiap slot = daftar KPI alternatif; dipakai yang pertama datanya ada.
  */
+// Kandidat KPI per pilar, urut prioritas: kartu utama = kandidat pertama yang ADA DATA BULAN LAPORAN, kartu kedua = berikutnya.
+// Kandidat yang hanya punya angka bulan lalu dilewati; pilar tanpa kandidat yang terisi tidak ditampilkan.
 const PILLARS = [
-  { key: 'panen', title: 'Panen', slots: [['produksi_total'], ['bjr_rata2']] },
-  { key: 'jual', title: 'Penjualan & Pendapatan', slots: [['pendapatan_bulan_terakhir'], ['harga_jual']] },
-  { key: 'rawat', title: 'Perawatan', slots: [['biaya_perawatan'], ['perawatan_terbesar']] },
-  { key: 'produktivitas', title: 'Produktivitas', slots: [['yield_rata2'], ['pencapaian_marihat']] }
+  { key: 'panen', title: 'Panen', slots: [['produksi_total'], ['bjr_rata2']], extra: ['janjang_dipanen'] },
+  { key: 'jual', title: 'Penjualan & Pendapatan', slots: [['pendapatan_bulan_terakhir'], ['harga_jual']], extra: ['laba_bulan_terakhir'] },
+  { key: 'rawat', title: 'Perawatan', slots: [['biaya_perawatan'], ['perawatan_terbesar']], extra: ['tim_rawat'] },
+  { key: 'produktivitas', title: 'Produktivitas', slots: [['yield_rata2'], ['pencapaian_marihat']], extra: ['tim_panen'] }
 ];
+
+/** Kartu produktivitas tim (file 5, buildRecordTeam) bulan laporan vs bulan lalu. */
+function teamPillarKpi(d, key) {
+  const rt = buildRecordTeam(d), t = rt && rt.tiles.find(x => x.key === key);
+  if (!t || !t.cur || !t.period) return null;
+  const mon = monthShort(t.period.p), prev = t.prevPeriod ? monthShort(t.prevPeriod.p) : null;
+  const k = key === 'rawat' ? { name: `Hari kerja rawat ${mon}`, value: fmt(t.cur, 0), unit: 'HK' }
+    : { name: `Produktivitas pemanen ${mon}`, value: fmt(t.cur, 0), unit: 'jjg/hari' };
+  if (t.ref) { const p = kpiDelta(t.cur, t.ref); return Object.assign(k, { note: `${arrowPct(p)} vs ${prev}`, tone: key === 'rawat' ? 'neutral' : toneOf(p, true) }); }
+  return Object.assign(k, { note: 'Belum ada bulan pembanding', tone: 'neutral' });
+}
 
 /** KPI tambahan untuk pilar (KPI lain memakai OWNER_KPIS). */
 const PILLAR_KPIS = {
+  // Janjang dipanen bulan laporan (alur janjang) vs bulan lalu
+  janjang_dipanen: d => {
+    const st = F => { const x = F && (F.stages || []).find(z => z.name === 'Dipanen'); return x ? x.total : null; };
+    const F = d.flow, c = F && F.cur, v = st(c);
+    if (!v) return null;
+    const k = { name: `Janjang dipanen ${monthShort(c.p)}`, value: fmt(v, 0), unit: 'jjg' }, pv = st(F.prev);
+    if (pv) { const p = kpiDelta(v, pv); return Object.assign(k, { note: `${arrowPct(p)} vs ${monthShort(F.prev.p)}`, tone: toneOf(p, true) }); }
+    return Object.assign(k, { note: 'Belum ada bulan pembanding', tone: 'neutral' });
+  },
+  tim_panen: d => teamPillarKpi(d, 'panen'),
+  tim_rawat: d => teamPillarKpi(d, 'rawat'),
   harga_jual: d => {
     const s = seriesStats(d.hargaJual && d.hargaJual.length ? d.hargaJual : d.revKg);
     if (!s) return null;
     const k = { name: `Harga jual ${monthShort(s.last.p)}`, value: fmt(s.last.value, 0), unit: 'Rp/kg' };
+    if (s.prev) { const p = kpiDelta(s.last.value, s.prev.value); return Object.assign(k, { note: `${arrowPct(p)} vs ${monthShort(s.prev.p)} (Rp${fmt(s.prev.value, 0)})`, tone: toneOf(p, true) }); }
     if (s.n > 1) { const p = kpiDelta(s.last.value, s.avg); return Object.assign(k, { note: `${arrowPct(p)} vs rata-rata ${s.n} bulan (Rp${fmt(s.avg, 0)})`, tone: toneOf(p, true) }); }
     return Object.assign(k, { note: 'Belum ada bulan pembanding', tone: 'neutral' });
   },
@@ -476,7 +501,7 @@ const PILLAR_KPIS = {
 };
 
 /** Label kartu pilar: singkat, tanpa bulan (bulan laporan sudah di judul slide). */
-const PILLAR_LABELS = [[/^TBS terjual|^Estimasi produksi/, 'TBS terjual'], [/^Yield/, 'Yield'], [/^BJR/, 'BJR'], [/^Pendapatan/, 'Pendapatan'],
+const PILLAR_LABELS = [[/^Janjang dipanen/, 'Janjang dipanen'], [/^Produktivitas pemanen/, 'Produktivitas pemanen'], [/^Hari kerja rawat/, 'Hari kerja rawat'], [/^Laba kotor/, 'Laba kotor'],[/^TBS terjual|^Estimasi produksi/, 'TBS terjual'], [/^Yield/, 'Yield'], [/^BJR/, 'BJR'], [/^Pendapatan/, 'Pendapatan'],
   [/^Harga jual/, 'Harga jual'], [/^Biaya perawatan/, 'Biaya perawatan'], [/^Terbesar/, 'Pekerjaan terbesar'], [/^Vs standar Marihat/, 'Capaian standar Marihat']];
 
 /**
@@ -505,10 +530,14 @@ function pillarCard(k, data) {
 /** Empat pilar Kinerja Bulan Ini -> [{key, title, main, sub}] (main/sub = kartu {name, value, unit, note, tone} atau null). */
 function computePillars(data) {
   const get = id => { try { const f = PILLAR_KPIS[id] || OWNER_KPIS[id]; return f ? f(data) || null : null; } catch (e) { return null; } };
+  // Hanya kartu yang terisi data BULAN LAPORAN; kartu kosong diganti KPI lain di pilar yang sama, pilar tanpa data dihilangkan
+  const filled = k => k && k.value !== '-' && k.value !== '–';
   return PILLARS.map(pl => {
-    const picks = pl.slots.map(slot => { for (let i = 0; i < slot.length; i++) { const k = get(slot[i]); if (k) return pillarCard(k, data); } return null; });
-    return { key: pl.key, title: pl.title, main: picks[0] || { name: 'Belum ada data', value: '-', unit: '', note: 'Data belum tersedia di sheet', tone: 'neutral' }, sub: picks[1] };
-  });
+    const cands = [].concat.apply([], pl.slots).concat(pl.extra || []);
+    const picks = [];
+    cands.forEach(id => { if (picks.length < 2 && !(id === 'pencapaian_marihat' && data.marihat && data.marihat.stale)) { const k = get(id), c = k ? pillarCard(k, data) : null; if (filled(c)) picks.push(c); } });
+    return picks.length ? { key: pl.key, title: pl.title, main: picks[0], sub: picks[1] || null } : null;
+  }).filter(Boolean);
 }
 
 /**
@@ -1762,25 +1791,58 @@ function dataHeadline(id, d) {
  * Temuan = action.finding/evidence; bila kosong dipakai temuan (anomali) yang slide buktinya sama.
  * Sisa tempat diisi temuan yang belum punya tindakan (tindakannya = tindak lanjut temuan itu).
  */
+/**
+ * Baris slide Temuan dan Tindakan (maks. 4): tindakan (Claude/katalog) dipasangkan dengan temuannya, sisa dari anomali.
+ * Semua temuan KELENGKAPAN DATA digabung menjadi SATU baris (di akhir); baris lain fokus pada tujuan owner
+ * (tambah pendapatan, tekan biaya, naikkan produktivitas, kelola risiko), diusahakan tujuannya berbeda-beda.
+ */
 function buildFindingActionRows(actions, anomalies) {
   const used = [];
   const pagesOf = x => (x || []).filter(Boolean);
-  const rows = (actions || []).slice(0, 4).map(a => {
+  const rows = (actions || []).map(a => {
     const bp = pagesOf(a.basis_pages);
     let an = null;
     if (!a.finding && !a.evidence) an = (anomalies || []).find((x, i) => used.indexOf(i) < 0 && pagesOf(x.pages).some(pg => bp.indexOf(pg) >= 0)) || null;
     if (an) used.push(anomalies.indexOf(an));
-    return { finding: a.finding || (an && an.finding) || '', evidence: a.evidence || (an && an.evidence) || '',
+    return { code: a.code || null, finding: a.finding || (an && an.finding) || '', evidence: a.evidence || (an && an.evidence) || '',
       title: a.title, detail: a.detail || '', priority: a.priority || 'sedang', timeline: a.timeline || '',
       pages: bp.length ? bp : pagesOf(an && an.pages), product: a.product || null };
   });
   (anomalies || []).forEach((x, i) => {
-    if (rows.length >= 4 || used.indexOf(i) >= 0) return;
+    if (used.indexOf(i) >= 0) return;
     if (rows.some(r => r.finding && x.finding && r.finding === x.finding)) return;
-    rows.push({ finding: x.finding, evidence: x.evidence, title: String(x.follow_up || 'Cek bersama tim kebun').replace(/\s*Solusi SawitPRO:.*$/, ''),
+    // anomali yang buktinya di slide yang sama dengan tindakan yang sudah ada = topik yang sama (tidak diulang)
+    const xp = pagesOf(x.pages);
+    if (xp.length && rows.some(r => r.code && (r.pages || []).some(pg => xp.indexOf(pg) >= 0))) return;
+    rows.push({ code: null, finding: x.finding, evidence: x.evidence, title: String(x.follow_up || 'Cek bersama tim kebun').replace(/\s*Solusi SawitPRO:.*$/, ''),
       detail: '', priority: 'sedang', timeline: '', pages: pagesOf(x.pages), product: null });
   });
-  return rows;
+  // kode yang isinya tumpang tindih: cukup satu (mis. R23 uji daun/tanah sudah mencakup R04 evaluasi pupuk)
+  const overlap = { R04: 'R23' };
+  for (let i = rows.length - 1; i >= 0; i--) { const o = overlap[rows[i].code]; if (o && rows.some(r => r.code === o)) rows.splice(i, 1); }
+  const goalOf = typeof findingGoal === 'function' ? findingGoal : () => 'produktivitas';
+  rows.forEach(r => { r.goal = goalOf(r); });
+  const data = rows.filter(r => r.goal === 'data'), biz = rows.filter(r => r.goal !== 'data');
+  // satu baris per tujuan dulu (urutan prioritas tetap), lalu sisanya
+  const seen = {}, firsts = [], rest = [];
+  biz.forEach(r => { if (seen[r.goal]) rest.push(r); else { seen[r.goal] = true; firsts.push(r); } });
+  const out = firsts.concat(rest).slice(0, data.length ? 3 : 4);
+  if (data.length) out.push(mergeDataRows(data));
+  return out;
+}
+
+/** Gabungkan temuan kelengkapan data menjadi satu baris: bukti singkat tiap data yang belum lengkap. */
+function mergeDataRows(list) {
+  if (list.length === 1) return list[0];
+  const clause = t => String(t || '').split(/;\s*/)[0].replace(/\.$/, '').trim();
+  const ev = list.map(r => clause(r.evidence) || clause(r.finding)).filter((x, i, a) => x && a.indexOf(x) === i).join('; ');
+  const pages = [];
+  list.forEach(r => (r.pages || []).forEach(pg => { if (pages.indexOf(pg) < 0) pages.push(pg); }));
+  return { code: list[0].code, goal: 'data', finding: list.some(r => r.finding) ? 'Pencatatan bulan ini belum lengkap' : '',
+    evidence: typeof trimEvidenceClauses === 'function' ? trimEvidenceClauses(ev, 120) : ev,
+    title: 'Lengkapi pencatatan data setiap hari', detail: list[0].detail || '',
+    priority: list.some(r => r.priority === 'tinggi') ? 'tinggi' : 'sedang', timeline: list[0].timeline || '',
+    pages: pages.slice(0, 3), product: (list.find(r => r.product) || {}).product || null };
 }
 
 /** Judul slide Temuan dan Tindakan: tindakan prioritas pertama bila muat satu baris. */

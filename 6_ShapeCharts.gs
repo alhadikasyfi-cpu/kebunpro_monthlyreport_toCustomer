@@ -419,17 +419,20 @@ function drawFindingActions(b, rows, linkOf) {
     const ps = (Array.isArray(a.product) ? a.product : (a.product ? [a.product] : [])).filter(p => p && p.name).slice(0, 2);
     return ps.length ? `Solusi SawitPRO: ${ps.map(p => p.name).join(', ')}` : '';
   };
+  // label tujuan bagi owner di atas temuan (tambah pendapatan, tekan biaya, naikkan produktivitas, kelola risiko, kelengkapan data)
+  const goalText = a => (a.goal && typeof RECO_GOALS !== 'undefined' && RECO_GOALS[a.goal] ? RECO_GOALS[a.goal].toUpperCase() : '');
   const firstSentence = t => { const m = String(t || '').match(/^.*?[.!?](\s|$)/); return m ? m[0].trim() : String(t || ''); };
   let fs = T.BODY, ts = T.CARD_TITLE - 1.5, detailMode = 0;   // 0 detail utuh, 1 kalimat pertama, 2 tanpa detail (detail tetap di catatan presenter)
   const parts = a => {
     const det = detailMode === 2 ? '' : detailMode === 1 ? firstSentence(a.detail) : a.detail;
+    const gH = goalText(a) ? T.CAPTION * 1.3 + 2 : 0;
     const fH = a.finding ? estLines(a.finding, ts, findW, true) * ts * 1.25 : 0;
     const eH = a.evidence ? estLines(a.evidence, fs, findW) * fs * 1.3 : 0;
     const tH = estLines(a.title, ts, actW, true) * ts * 1.25;
     const dH = det ? estLines(det, fs, actW) * fs * 1.3 : 0;
     const pT = prodText(a), pH = pT ? estLines(pT, T.CAPTION, actW, true) * T.CAPTION * 1.3 : 0;
-    const left = fH + (fH && eH ? 3 : 0) + eH, right = tH + (dH ? 3 + dH : 0) + (pH ? 3 + pH : 0);
-    return { det, fH, eH, tH, dH, pT, pH, h: 2 * P + Math.max(left, right, d + 24) };
+    const left = gH + fH + (fH && eH ? 3 : 0) + eH, right = tH + (dH ? 3 + dH : 0) + (pH ? 3 + pH : 0);
+    return { det, gH, fH, eH, tH, dH, pT, pH, h: 2 * P + Math.max(left, right, d + 24) };
   };
   const need = () => list.reduce((x, a) => x + parts(a).h, 0);
   let avail = L.BOTTOM - L.BODY_TOP - headH - gap * (list.length - 1);
@@ -456,6 +459,7 @@ function drawFindingActions(b, rows, linkOf) {
     b.text(String(i + 1), xNum + d / 2 - 14, top + P, 28, d, { weight: W.HEAVY, size: T.BODY, color: C.ON_GREEN, noGroup: true, nowrap: true });
     // Temuan
     let y = top + P;
+    if (pr.gH) { b.text(goalText(a), xFind, y, findW - 6, pr.gH, { size: T.CAPTION, weight: W.HEAVY, color: a.goal === 'data' ? C.MUTED : C.GREEN, align: 'START', valign: 'TOP', nowrap: true, noGroup: true }); y += pr.gH; }
     if (a.finding) { b.text(a.finding, xFind, y, findW - 6, pr.fH, { size: ts, weight: W.HEAVY, color: C.INK, align: 'START', valign: 'TOP', lineSpacing: 115, noGroup: true }); y += pr.fH + 3; }
     if (a.evidence) b.text(a.evidence, xFind, y, findW - 6, pr.eH + 1, { size: fs, color: C.MUTED, align: 'START', valign: 'TOP', lineSpacing: 120, noGroup: true });
     // Panah penghubung
@@ -589,7 +593,8 @@ function drawPillarCards(b, pillars, top0, reserveBottom) {
   const list = (pillars || []).slice(0, 4);
   if (!list.length) return;
   const n = list.length, gap = L.CARD_GAP, P = 12;
-  const w = (L.RIGHT - L.MARGIN - gap * (n - 1)) / n, inner = w - 2 * P;
+  const cols = Math.max(n, 2);   // satu kartu tidak melebar penuh: lebar = setengah area
+  const w = (L.RIGHT - L.MARGIN - gap * (cols - 1)) / cols, inner = w - 2 * P;
   const start = top0 || L.BODY_TOP, cardH = L.BOTTOM - start - (reserveBottom || 0);   // ruang bawah untuk tombol lampiran
   const noteColor = k => (k.tone === 'good' ? C.GREEN : k.tone === 'bad' ? C.DANGER : C.MUTED);
   // Ukuran angka seragam per baris: terbesar yang muat untuk SEMUA kartu

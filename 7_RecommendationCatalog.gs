@@ -17,6 +17,31 @@
  * Bulan yang lebih lama bisa belum rapi pencatatannya, jadi tidak dipakai sebagai dasar rekomendasi.
  */
 
+/*
+ * TUJUAN BAGI OWNER per rekomendasi. Slide Temuan: paling banyak SATU baris kelengkapan data (semua data yang belum
+ * lengkap digabung), baris lain fokus pada tambah pendapatan, tekan biaya, naikkan produktivitas, dan kelola risiko.
+ */
+const RECO_GOALS = { pendapatan: 'Tambah pendapatan', biaya: 'Tekan biaya', produktivitas: 'Naikkan produktivitas', risiko: 'Kelola risiko', data: 'Kelengkapan data' };
+const RECO_GOAL_OF = {
+  R01: 'produktivitas', R02: 'pendapatan', R03: 'pendapatan', R04: 'produktivitas', R05: 'produktivitas', R06: 'risiko', R07: 'risiko',
+  R08: 'produktivitas', R09: 'risiko', R10: 'produktivitas', R11: 'biaya', R12: 'pendapatan', R13: 'biaya', R14: 'data', R15: 'risiko',
+  R16: 'produktivitas', R17: 'produktivitas', R18: 'data', R19: 'data', R20: 'data', R21: 'data', R22: 'produktivitas', R23: 'produktivitas',
+  R24: 'biaya', R25: 'biaya', R26: 'data', R27: 'pendapatan', R28: 'data'
+};
+/** Tujuan satu baris temuan: dari kode katalog, selain itu dari kata-katanya (data belum tercatat/diinput = kelengkapan data). */
+function findingGoal(r) {
+  if (r && RECO_GOALS[r.goal]) return r.goal;
+  // muat "belum tercatat" umumnya data muat belum diinput: masuk kelengkapan data, bukan kapasitas muat
+  if (r && r.code === 'R09' && /belum tercatat|dimuat 0\b/i.test(String(r.evidence || ''))) return 'data';
+  if (r && RECO_GOAL_OF[r.code]) return RECO_GOAL_OF[r.code];
+  const t = r ? [r.finding, r.evidence, r.title].join(' ') : '';
+  if (/belum (tercatat|diinput|terinput|lengkap|diisi)|pencatatan|\binput\b|Rp0\b|tidak ada data|lengkapi data|catatan data|ketidaksesuaian|tidak konsisten/i.test(t)) return 'data';
+  if (/biaya|upah|pengeluaran/i.test(t)) return 'biaya';
+  if (/harga|pendapatan|BJR|brondolan|matang|pulangan/i.test(t)) return 'pendapatan';
+  if (/hama|penyakit|replanting|peremajaan|restan|jalan|umur/i.test(t)) return 'risiko';
+  return 'produktivitas';
+}
+
 const RECO_CATALOG = [
   { code: 'R01', title: 'Perketat rotasi panen',
     action: 'Jaga rotasi panen 7–10 hari per ancak agar janjang matang tidak tertinggal di pokok; jadwalkan ancak lewat RKH agar rotasinya bisa dipantau.',
@@ -303,7 +328,7 @@ function detectRecommendations(d, topics, detected) {
 
 /** Katalog sebagai teks untuk prompt. */
 function catalogForPrompt() {
-  return RECO_CATALOG.map(r => `${r.code} | ${r.title} | tindakan standar: ${r.action} | relevan bila: ${r.signals}`).join('\n') +
+  return RECO_CATALOG.map(r => `${r.code} | ${r.title} | tujuan: ${RECO_GOALS[RECO_GOAL_OF[r.code]] || '-'} | tindakan standar: ${r.action} | relevan bila: ${r.signals}`).join('\n') +
     '\nLAINNYA | (judul sendiri) | hanya bila tidak ada kode yang cocok dan didukung kuat oleh data';
 }
 
@@ -317,7 +342,8 @@ function trimEvidenceClauses(text, maxChars) {
 }
 
 function fallbackActionsFromCatalog(candidates) {
-  return candidates.slice(0, 4).map(c => {
+  // semua kandidat (urut prioritas); pemilihan 4 baris + penggabungan data dilakukan buildFindingActionRows (file 5)
+  return candidates.slice(0, 10).map(c => {
     const r = recoByCode(c.code);
     return { code: c.code, title: r.title, evidence: trimEvidenceClauses(c.evidence, 100), detail: trimToSentence(r.action, AI_LIMITS.ACTION_DETAIL),
              priority: c.priority, timeline: c.priority === 'tinggi' ? '1–3 bulan' : '3–12 bulan', impact: '', basis_pages: c.pages };

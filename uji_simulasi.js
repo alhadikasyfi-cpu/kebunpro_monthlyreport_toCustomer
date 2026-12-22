@@ -627,11 +627,11 @@ ok(P2.mains.map(m => m.id).join() === 'm_uang,m_hasil,m_blok,m_rawat,m_catat,m_d
    P2.appendix[0].id === 'scorecard' && P2.appendix[0].page === 14 && P2.mains.find(m => m.id === 'm_uang').members.every(t => t.mainOf.id === 'm_uang'),
   `deck utama: ${P2.mains.map(m => `${m.page} ${m.title}`).join(', ')}, temuan & tindakan ${P2.actTopic.page}; lampiran mulai hlm ${P2.appendix[0].page}`);
 const PL = run2('computePillars(D2)');
-ok(PL.map(p => p.title).join('|') === 'Panen|Penjualan & Pendapatan|Perawatan|Produktivitas' && PL[0].main.name === 'TBS terjual' && PL[0].main.note === '▼ 11% vs Agu 26' && PL[0].sub.name === 'BJR' && PL[0].sub.unit === 'kg/jjg' &&
+ok(PL.map(p => p.title).join('|') === 'Panen|Penjualan & Pendapatan|Produktivitas' && PL[0].main.name === 'TBS terjual' && PL[0].main.note === '▼ 11% vs Agu 26' && PL[0].sub.name === 'BJR' && PL[0].sub.unit === 'kg/jjg' &&
    PL[1].main.name === 'Pendapatan' && /^Rp279,4$/.test(PL[1].main.value) && PL[1].main.unit === 'juta' && PL[1].sub.name === 'Harga jual' &&
-   PL[3].main.name === 'Yield' && PL[3].sub.name === 'Capaian standar Marihat' && PL.every(p => p.main && p.main.note && !/\(.*\d.*\)$/.test(p.main.note)),
+   PL[2].main.name === 'Yield' && PL[2].sub.name === 'Capaian standar Marihat' && PL.every(p => p.main && p.main.note && !/\(.*\d.*\)$/.test(p.main.note)),
   `empat pilar KPI: ${PL.map(p => `${p.title}: ${p.main.name} ${p.main.value} (${p.main.note})${p.sub ? ` + ${p.sub.name}` : ''}`).join(' | ')}`);
-ok(PL[2].main.value === '-' && /belum tersedia/.test(PL[2].main.note), 'pilar Perawatan tanpa data upkeep: ditulis "Data belum tersedia", bukan angka 0');
+ok(!PL.some(p => p.title === 'Perawatan') && PL.every(p => p.main.value !== '-' && p.main.value !== '–'), 'pilar tanpa data bulan laporan (Perawatan) dihilangkan, bukan kartu kosong');
 const CS = run2('buildCostStructure(D2)');
 const csRow = n => CS.rows.find(r => r.name === n);
 ok(CS && mkeyT(CS.p) === '2026-8' && csRow('Panen').share === 100 && Math.round(csRow('Total biaya pekerja').cur) === 2.6e7 && csRow('Laba kotor') && CS.refN === 6 &&
@@ -888,5 +888,27 @@ const WR = run2(`(function(){ const d = { reportP: { y: 2026, m: 10 } };
   return [r02.evidence, codes.indexOf('RX1') < 0 && codes.indexOf('RX2') >= 0]; })()`);
 ok(WR[0] === 'BJR November 2026 5,85 kg, di bawah standar Marihat 14,1 kg' && WR[1] === true,
   `rekomendasi yang buktinya hanya bulan lalu (pembanding) dilewati; bukti bulan laporan tetap: ${WR[0]}`);
+
+// Temuan: semua data yang belum lengkap jadi SATU baris; baris lain fokus pendapatan/biaya/produktivitas/risiko
+const GF = run2(`buildFindingActionRows([
+  { code: 'R18', title: 'Input panen, muat, dan jual setiap hari', evidence: 'Nov 26: 14.886 jjg (78%) belum tercatat terjual', priority: 'tinggi', basis_pages: [42] },
+  { code: 'R07', title: 'Rencanakan peremajaan (replanting) bertahap', evidence: '26 blok (180,6 ha) berumur > 25 th', priority: 'tinggi', basis_pages: [36] },
+  { code: 'R21', title: 'Input penjualan per blok di aplikasi', evidence: '8 blok penjualannya belum tercatat', priority: 'tinggi', basis_pages: [47] },
+  { code: 'R04', title: 'Evaluasi program pemupukan', evidence: 'produktivitas 63% standar', priority: 'tinggi', basis_pages: [23] },
+  { code: 'R23', title: 'Pastikan status pupuk lewat uji daun dan tanah', evidence: 'indikasi kurang pupuk', priority: 'tinggi', basis_pages: [41] },
+  { code: 'R13', title: 'Kendalikan biaya pekerja per kg', evidence: 'porsi upah Nov 26 20% (Okt 26 16%)', priority: 'sedang', basis_pages: [17] },
+  { code: 'R02', title: 'Tegakkan kriteria matang panen', evidence: 'BJR November 2026 20 kg vs 30 kg', priority: 'tinggi', basis_pages: [25] }],
+  [{ finding: 'Biaya pekerja Nov 26 belum tercatat', evidence: 'Nov 26: biaya pekerja belum tercatat vs Okt 26 Rp17,7 juta', follow_up: 'Input biaya', pages: [16] }])`);
+ok(GF.length === 4 && GF.filter(r => r.goal === 'data').length === 1 && GF[3].goal === 'data' && GF[3].title === 'Lengkapi pencatatan data setiap hari' &&
+   /14\.886 jjg/.test(GF[3].evidence) && /8 blok/.test(GF[3].evidence) && !GF.some(r => r.code === 'R04') &&
+   GF.slice(0, 3).map(r => r.goal).join() === 'risiko,produktivitas,biaya',
+  `temuan data digabung jadi satu baris; lainnya beda tujuan: ${GF.map(r => `[${r.goal}] ${r.title}`).join(' | ')}`);
+const GL = run2(`(function(){ const b = new SlideBatch('pg', 't'); drawFindingActions(b, [{ goal: 'pendapatan', title: 'Tegakkan kriteria matang panen', evidence: 'BJR', priority: 'tinggi', pages: [] }], () => null); return JSON.stringify(b.req); })()`);
+ok(/TAMBAH PENDAPATAN/.test(GL), 'baris temuan diberi label tujuan bagi owner');
+const GP = run2(`catalogForPrompt()`);
+ok(/R12 \| Optimalkan harga jual TBS \| tujuan: Tambah pendapatan/.test(GP) && /R18 .*tujuan: Kelengkapan data/.test(GP), 'katalog di paket Claude memuat tujuan tiap kode');
+const PX = run2(`(function(){ const pm = m => ({ y: 2026, m }), mk = (a, b) => [{ p: pm(9), label: 'Okt 26', value: a }, { p: pm(10), label: 'Nov 26', value: b }];
+  return computePillars({ reportP: pm(10), produksiActual: true, produksi: mk(426, 392), bjr: mk(21.2, 21.4), yield: mk(1.09, 1.16), costUpkeep: mk(1080000, 0), revenueTotal: [] }).map(p => p.title); })()`);
+ok(PX.join() === 'Panen,Produktivitas', `kartu pilar tanpa data bulan laporan dihilangkan: ${PX.join()}`);
 
 console.log(process.exitCode ? '\nADA YANG GAGAL' : '\nSEMUA UJI LOLOS');
